@@ -6,6 +6,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- DeepInfra: stop suppressing dynamic chat-catalog discovery when the auth wizard has seeded entries, dynamically discover image-generation and video-generation models via `registerModelCatalogProvider` (matching the OpenRouter live-catalog pattern), and inject Anthropic ephemeral `cache_control` markers into streamed payloads for `anthropic/*` models so prompt caching actually fires instead of staying advertised-but-broken. Thanks @ats3v.
 - Require explicit browser device pairing [AI]. (#81289) Thanks @pgondhi987.
 - Require Control UI pairing before proxy-scoped access [AI]. (#81288) Thanks @pgondhi987.
 - Harden trusted-proxy source validation [AI]. (#81290) Thanks @pgondhi987.

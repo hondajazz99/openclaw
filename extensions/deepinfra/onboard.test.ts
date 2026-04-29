@@ -27,11 +27,13 @@ describe("DeepInfra provider config", () => {
     });
 
     it("DEEPINFRA_DEFAULT_MODEL_REF includes provider prefix", () => {
-      expect(DEEPINFRA_DEFAULT_MODEL_REF).toBe("deepinfra/deepseek-ai/DeepSeek-V3.2");
+      expect(DEEPINFRA_DEFAULT_MODEL_REF).toBe(
+        "deepinfra/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B",
+      );
     });
 
-    it("DEEPINFRA_DEFAULT_MODEL_ID is deepseek-ai/DeepSeek-V3.2", () => {
-      expect(DEEPINFRA_DEFAULT_MODEL_ID).toBe("deepseek-ai/DeepSeek-V3.2");
+    it("DEEPINFRA_DEFAULT_MODEL_ID is nvidia/NVIDIA-Nemotron-3-Super-120B-A12B", () => {
+      expect(DEEPINFRA_DEFAULT_MODEL_ID).toBe("nvidia/NVIDIA-Nemotron-3-Super-120B-A12B");
     });
   });
 
