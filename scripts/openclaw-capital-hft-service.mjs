@@ -58,7 +58,10 @@ function getServiceStatus() {
     quoteMonitorConnected: status?.quoteMonitorConnected ?? false,
     orderInitialized: status?.orderInitialized ?? false,
     subscribedStocks: status?.subscribedStocks ?? [],
+    subscribedOsStocks: status?.subscribedOsStocks ?? [],
     quoteStats: status?.quoteStats ?? null,
+    osQuoteStats: status?.osQuoteStats ?? null,
+    osQuoteConnected: status?.osQuoteConnected ?? false,
     orderStats: status?.orderStats ?? null,
     riskControls: status?.riskControls ?? null,
     uptime: status?.uptime ?? null,
@@ -113,6 +116,8 @@ if (startMode) {
   const extraArgs = [];
   const stocksIdx = args.indexOf("--stocks");
   if (stocksIdx >= 0 && args[stocksIdx + 1]) extraArgs.push("--stocks", args[stocksIdx + 1]);
+  const osStocksIdx = args.indexOf("--os-stocks");
+  if (osStocksIdx >= 0 && args[osStocksIdx + 1]) extraArgs.push("--os-stocks", args[osStocksIdx + 1]);
   const marketIdx = args.indexOf("--market");
   if (marketIdx >= 0 && args[marketIdx + 1]) extraArgs.push("--market", args[marketIdx + 1]);
   if (args.includes("--enable-orders")) extraArgs.push("--enable-orders");
@@ -160,9 +165,13 @@ if (statusMode) {
     console.log(`  登入: ${status.loginStatus}`);
     console.log(`  報價連線: ${status.quoteMonitorConnected}`);
     console.log(`  下單: ${status.orderInitialized}`);
-    console.log(`  商品: ${(status.subscribedStocks || []).join(", ") || "無"}`);
+    console.log(`  國內商品: ${(status.subscribedStocks || []).join(", ") || "無"}`);
+    console.log(`  海外商品: ${(status.subscribedOsStocks || []).join(", ") || "無"}`);
     if (status.quoteStats) {
-      console.log(`  報價統計: quotes=${status.quoteStats.quoteCount} ticks=${status.quoteStats.tickCount} best5=${status.quoteStats.best5Count}`);
+      console.log(`  國內報價: quotes=${status.quoteStats.quoteCount} ticks=${status.quoteStats.tickCount} best5=${status.quoteStats.best5Count}`);
+    }
+    if (status.osQuoteStats && (status.subscribedOsStocks || []).length > 0) {
+      console.log(`  海外報價: quotes=${status.osQuoteStats.quoteCount} ticks=${status.osQuoteStats.tickCount}`);
     }
     if (status.orderStats) {
       console.log(`  下單統計: sent=${status.orderStats.sent} filled=${status.orderStats.filled} rejected=${status.orderStats.rejected}`);
