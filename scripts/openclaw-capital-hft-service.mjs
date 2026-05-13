@@ -36,8 +36,10 @@ function isServiceRunning() {
   const status = readJson(STATUS_FILE);
   if (!status || !status.pid) return false;
   try {
-    execSync(`tasklist /FI "PID eq ${status.pid}" /NH`, { encoding: "utf-8" });
-    return true;
+    // tasklist exits 0 even when no match — must inspect output for the process name
+    const out = execSync(`tasklist /FI "PID eq ${status.pid}" /NH`, { encoding: "buffer" });
+    const text = out.toString("utf8") + out.toString("latin1");
+    return text.toLowerCase().includes("capitalh"); // CapitalHftService.exe
   } catch { return false; }
 }
 
@@ -113,15 +115,26 @@ if (startMode) {
     process.exit(0);
   }
 
+  // Clear stale command file so old shutdown commands don't kill the new service
+  try {
+    writeFileSync(COMMAND_FILE, JSON.stringify({ command: "noop", clearedAt: new Date().toISOString() }), "utf-8");
+    log("舊命令檔已重置");
+  } catch { /* best effort */ }
+
   const extraArgs = [];
   const stocksIdx = args.indexOf("--stocks");
   if (stocksIdx >= 0 && args[stocksIdx + 1]) extraArgs.push("--stocks", args[stocksIdx + 1]);
+  const stockStocksIdx = args.indexOf("--stock-stocks");
+  if (stockStocksIdx >= 0 && args[stockStocksIdx + 1]) extraArgs.push("--stock-stocks", args[stockStocksIdx + 1]);
   const osStocksIdx = args.indexOf("--os-stocks");
   if (osStocksIdx >= 0 && args[osStocksIdx + 1]) extraArgs.push("--os-stocks", args[osStocksIdx + 1]);
   const marketIdx = args.indexOf("--market");
   if (marketIdx >= 0 && args[marketIdx + 1]) extraArgs.push("--market", args[marketIdx + 1]);
+  const stockMarketIdx = args.indexOf("--stock-market");
+  if (stockMarketIdx >= 0 && args[stockMarketIdx + 1]) extraArgs.push("--stock-market", args[stockMarketIdx + 1]);
   if (args.includes("--enable-orders")) extraArgs.push("--enable-orders");
   if (args.includes("--paper-only")) extraArgs.push("--paper-only");
+  if (args.includes("--no-stock-list")) extraArgs.push("--no-stock-list");
 
   log(`啟動 CapitalHftService: ${SERVICE_EXE} ${extraArgs.join(" ")}`);
 
