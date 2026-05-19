@@ -3,7 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { resolveRestartSentinelPath } from "../../infra/restart-sentinel.js";
-import { SUPERVISOR_HINT_ENV_VARS } from "../../infra/supervisor-markers.js";
+import {
+  SUPERVISOR_HINT_ENV_VARS,
+  type RespawnSupervisor,
+} from "../../infra/supervisor-markers.js";
 import {
   CONTROL_PLANE_UPDATE_SENTINEL_META_ENV,
   type ControlPlaneUpdateSentinelMetaFile,
@@ -283,6 +286,7 @@ export async function startManagedServiceUpdateHandoff(params: {
   execPath?: string;
   argv1?: string;
   parentPid?: number;
+  supervisor?: RespawnSupervisor | null;
 }): Promise<ManagedServiceUpdateHandoffResult> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), MANAGED_SERVICE_UPDATE_HANDOFF_TEMP_PREFIX));
   const scriptPath = path.join(dir, "handoff.cjs");
@@ -321,13 +325,44 @@ export async function startManagedServiceUpdateHandoff(params: {
     [CONTROL_PLANE_UPDATE_SENTINEL_META_ENV]: metaPath,
     OPENCLAW_UPDATE_RUN_HANDOFF: "1",
   };
-  const child = spawn(params.execPath ?? process.execPath, [scriptPath, paramsPath], {
-    cwd: params.root,
-    env,
-    detached: true,
-    stdio: "ignore",
-  });
+  const execPath = params.execPath ?? process.execPath;
+  let child: ReturnType<typeof spawn>;
+
+  if (params.supervisor === "systemd") {
+    // Launch in a transient scope unit to escape the gateway's cgroup;
+    // without this, KillMode=control-group kills the helper on restart.
+    child = spawn(
+      "systemd-run",
+      [
+        "--user",
+        "--scope",
+        "--unit",
+        `openclaw-update-${params.handoffId ?? "handoff"}`,
+        "--collect",
+        "--",
+        execPath,
+        scriptPath,
+        paramsPath,
+      ],
+      { cwd: params.root, env, detached: true, stdio: "ignore" },
+    );
+  } else {
+    child = spawn(execPath, [scriptPath, paramsPath], {
+      cwd: params.root,
+      env,
+      detached: true,
+      stdio: "ignore",
+    });
+  }
+
+  child.on("error", () => {});
   child.unref();
+
+  if (params.supervisor === "systemd" && !child.pid) {
+    throw new Error(
+      "systemd-run failed to launch update handoff — run `openclaw update --yes` manually",
+    );
+  }
 
   return {
     status: "started",
