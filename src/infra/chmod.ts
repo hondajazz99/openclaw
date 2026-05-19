@@ -1,4 +1,4 @@
-import { accessSync, chmodSync, constants } from "node:fs";
+import { accessSync, chmodSync, constants, statSync } from "node:fs";
 
 // Best-effort chmod that tolerates EPERM/EACCES/EROFS when the path is already
 // accessible.  On K8s fsGroup volumes the container user doesn't own the files,
@@ -17,6 +17,12 @@ export function tryChmodSync(target: string, mode: number): void {
     try {
       accessSync(target, verifyFlags);
     } catch {
+      throw err;
+    }
+    // Reject if actual permissions are broader than requested for 'other'.
+    const actualOther = statSync(target).mode & 0o007;
+    const requestedOther = mode & 0o007;
+    if ((actualOther & ~requestedOther) !== 0) {
       throw err;
     }
   }

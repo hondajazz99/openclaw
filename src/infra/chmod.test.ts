@@ -3,10 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mockChmodSync = vi.hoisted(() => vi.fn());
 const mockAccessSync = vi.hoisted(() => vi.fn());
+const mockStatSync = vi.hoisted(() => vi.fn());
 
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
-  return { ...actual, chmodSync: mockChmodSync, accessSync: mockAccessSync };
+  return {
+    ...actual,
+    chmodSync: mockChmodSync,
+    accessSync: mockAccessSync,
+    statSync: mockStatSync,
+  };
 });
 
 import { tryChmodSync } from "./chmod.js";
@@ -20,6 +26,7 @@ function makeErrno(code: string, message: string): NodeJS.ErrnoException {
 afterEach(() => {
   mockChmodSync.mockReset();
   mockAccessSync.mockReset();
+  mockStatSync.mockReset();
 });
 
 describe("tryChmodSync", () => {
@@ -35,6 +42,7 @@ describe("tryChmodSync", () => {
       throw makeErrno("EPERM", "operation not permitted");
     });
     mockAccessSync.mockImplementation(() => {});
+    mockStatSync.mockReturnValue({ mode: 0o40770 });
     expect(() => tryChmodSync("/tmp/test", 0o700)).not.toThrow();
   });
 
@@ -54,6 +62,7 @@ describe("tryChmodSync", () => {
       throw makeErrno("EACCES", "permission denied");
     });
     mockAccessSync.mockImplementation(() => {});
+    mockStatSync.mockReturnValue({ mode: 0o40770 });
     expect(() => tryChmodSync("/tmp/test", 0o600)).not.toThrow();
   });
 
@@ -62,6 +71,7 @@ describe("tryChmodSync", () => {
       throw makeErrno("EROFS", "read-only file system");
     });
     mockAccessSync.mockImplementation(() => {});
+    mockStatSync.mockReturnValue({ mode: 0o40770 });
     expect(() => tryChmodSync("/tmp/test", 0o600)).not.toThrow();
   });
 
@@ -79,6 +89,7 @@ describe("tryChmodSync", () => {
       throw makeErrno("EPERM", "operation not permitted");
     });
     mockAccessSync.mockImplementation(() => {});
+    mockStatSync.mockReturnValue({ mode: 0o40770 });
     tryChmodSync("/tmp/test", 0o700);
     expect(mockAccessSync).toHaveBeenCalledWith(
       "/tmp/test",
@@ -91,6 +102,7 @@ describe("tryChmodSync", () => {
       throw makeErrno("EPERM", "operation not permitted");
     });
     mockAccessSync.mockImplementation(() => {});
+    mockStatSync.mockReturnValue({ mode: 0o40770 });
     tryChmodSync("/tmp/test", 0o600);
     expect(mockAccessSync).toHaveBeenCalledWith("/tmp/test", constants.R_OK | constants.W_OK);
   });
@@ -105,5 +117,24 @@ describe("tryChmodSync", () => {
     });
     expect(() => tryChmodSync("/tmp/test", 0o700)).toThrow(original);
     expect(() => tryChmodSync("/tmp/test", 0o700)).toThrow("operation not permitted");
+  });
+
+  it("rejects chmod failure when path has world-writable bits", () => {
+    const original = makeErrno("EPERM", "operation not permitted");
+    mockChmodSync.mockImplementation(() => {
+      throw original;
+    });
+    mockAccessSync.mockImplementation(() => {});
+    mockStatSync.mockReturnValue({ mode: 0o40777 });
+    expect(() => tryChmodSync("/tmp/test", 0o700)).toThrow(original);
+  });
+
+  it("tolerates chmod failure when path has acceptable group bits", () => {
+    mockChmodSync.mockImplementation(() => {
+      throw makeErrno("EPERM", "operation not permitted");
+    });
+    mockAccessSync.mockImplementation(() => {});
+    mockStatSync.mockReturnValue({ mode: 0o40770 });
+    expect(() => tryChmodSync("/tmp/test", 0o700)).not.toThrow();
   });
 });
