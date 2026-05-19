@@ -43,8 +43,8 @@ import { materializeRuntimeConfig } from "./materialize.js";
 import { collectConfiguredModelRefs } from "./model-refs.js";
 import type { OpenClawConfig, ConfigValidationIssue } from "./types.js";
 import { coerceSecretRef } from "./types.secrets.js";
-import { OpenClawSchema } from "./zod-schema.js";
 import { isBuiltInModelProviderOverlayId } from "./zod-schema.core.js";
+import { OpenClawSchema } from "./zod-schema.js";
 
 const LEGACY_REMOVED_PLUGIN_IDS = new Set(["google-antigravity-auth", "google-gemini-cli-auth"]);
 const BLOCKED_PLUGIN_CANDIDATE_PREFIX = "blocked plugin candidate:";
@@ -106,6 +106,36 @@ function materializeBundledModelProviderOverlays(config: OpenClawConfig): OpenCl
       providers: nextProviders,
     },
   };
+}
+
+function collectCustomModelProviderDeclarationIssues(
+  config: OpenClawConfig,
+): ConfigValidationIssue[] {
+  const providers = config.models?.providers;
+  if (!providers) {
+    return [];
+  }
+  const issues: ConfigValidationIssue[] = [];
+  for (const [providerId, providerConfig] of Object.entries(providers)) {
+    if (isBuiltInModelProviderOverlayId(providerId)) {
+      continue;
+    }
+    if (!providerConfig.baseUrl && !Array.isArray(providerConfig.models)) {
+      issues.push(
+        {
+          path: `models.providers.${providerId}.baseUrl`,
+          message:
+            "custom model providers must declare baseUrl; provider overlays without baseUrl are only supported for bundled providers",
+        },
+        {
+          path: `models.providers.${providerId}.models`,
+          message:
+            "custom model providers must declare models; provider overlays without models are only supported for bundled providers",
+        },
+      );
+    }
+  }
+  return issues;
 }
 
 function stripPreservedLegacyRootKeysForValidation(
@@ -799,6 +829,13 @@ export function validateConfigObjectRaw(
     };
   }
   const validatedConfig = materializeBundledModelProviderOverlays(validated.data as OpenClawConfig);
+  const customModelProviderIssues = collectCustomModelProviderDeclarationIssues(validatedConfig);
+  if (customModelProviderIssues.length > 0) {
+    return {
+      ok: false,
+      issues: mergeUnsupportedMutableSecretRefIssues(policyIssues, customModelProviderIssues),
+    };
+  }
   const channelIssues =
     policyIssues.length > 0 || opts?.validateBundledChannels
       ? collectRawBundledChannelConfigIssues(validatedConfig)
