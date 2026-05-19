@@ -466,31 +466,15 @@ const ModelProviderSchema = z
   })
   .strict();
 
-const ModelProvidersSchema = z
-  .record(z.string(), ModelProviderSchema)
-  .superRefine((providers, ctx) => {
-    for (const [providerId, provider] of Object.entries(providers)) {
-      if (isBuiltInModelProviderOverlayId(providerId)) {
-        continue;
-      }
-      if (!provider.baseUrl) {
-        ctx.addIssue({
-          code: "custom",
-          path: [providerId, "baseUrl"],
-          message:
-            "custom model providers must declare baseUrl; provider overlays without baseUrl are only supported for bundled providers",
-        });
-      }
-      if (!Array.isArray(provider.models)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [providerId, "models"],
-          message:
-            "custom model providers must declare models; provider overlays without models are only supported for bundled providers",
-        });
-      }
-    }
-  });
+function hasFullModelProviderDeclaration(provider: z.infer<typeof ModelProviderSchema>): boolean {
+  return Boolean(provider.baseUrl && provider.models);
+}
+
+function isPartialModelProviderDeclaration(provider: z.infer<typeof ModelProviderSchema>): boolean {
+  return Boolean(provider.baseUrl || provider.models);
+}
+
+const ModelProvidersSchema = z.record(z.string(), ModelProviderSchema);
 
 const ModelPricingConfigSchema = z
   .object({
@@ -506,6 +490,30 @@ export const ModelsConfigSchema = z
     pricing: ModelPricingConfigSchema,
   })
   .strict()
+  .superRefine((models, ctx) => {
+    for (const [providerId, provider] of Object.entries(models.providers ?? {})) {
+      if (
+        hasFullModelProviderDeclaration(provider) ||
+        !isPartialModelProviderDeclaration(provider)
+      ) {
+        continue;
+      }
+      if (!provider.baseUrl) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Model provider declarations must set baseUrl.",
+          path: ["providers", providerId, "baseUrl"],
+        });
+      }
+      if (!provider.models) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Model provider declarations must set models.",
+          path: ["providers", providerId, "models"],
+        });
+      }
+    }
+  })
   .optional();
 
 const VisibleRepliesValueSchema = z.enum(["automatic", "message_tool"]);
