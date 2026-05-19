@@ -326,16 +326,14 @@ export async function startManagedServiceUpdateHandoff(params: {
     OPENCLAW_UPDATE_RUN_HANDOFF: "1",
   };
   const execPath = params.execPath ?? process.execPath;
-  let child: ReturnType<typeof spawn>;
-
   if (params.supervisor === "systemd") {
-    // Launch in a transient scope unit to escape the gateway's cgroup;
-    // without this, KillMode=control-group kills the helper on restart.
-    child = spawn(
+    // Transient service unit (no --scope): systemd-run blocks until the
+    // unit is active, so exit 0 confirms the helper runs in its own
+    // cgroup — safe from KillMode=control-group on gateway restart.
+    const child = spawn(
       "systemd-run",
       [
         "--user",
-        "--scope",
         "--unit",
         `openclaw-update-${params.handoffId ?? "handoff"}`,
         "--collect",
@@ -344,25 +342,76 @@ export async function startManagedServiceUpdateHandoff(params: {
         scriptPath,
         paramsPath,
       ],
-      { cwd: params.root, env, detached: true, stdio: "ignore" },
+      { cwd: params.root, env, stdio: ["ignore", "ignore", "pipe"] },
     );
-  } else {
-    child = spawn(execPath, [scriptPath, paramsPath], {
-      cwd: params.root,
-      env,
-      detached: true,
-      stdio: "ignore",
+
+    const stderrChunks: Buffer[] = [];
+    child.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+
+    const SYSTEMD_RUN_TIMEOUT_MS = 5_000;
+    const exitResult = await new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      error?: Error;
+    }>((resolve, reject) => {
+      let settled = false;
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill();
+        reject(
+          new Error("systemd-run did not exit within 5 s — run `openclaw update --yes` manually"),
+        );
+      }, SYSTEMD_RUN_TIMEOUT_MS);
+
+      const settle = (val: {
+        code: number | null;
+        signal: NodeJS.Signals | null;
+        error?: Error;
+      }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      };
+
+      child.on("error", (err: Error) => settle({ code: null, signal: null, error: err }));
+      child.on("close", (code, signal) => settle({ code, signal }));
     });
+
+    if (exitResult.error) {
+      throw new Error(
+        `systemd-run failed to start: ${exitResult.error.message} — run \`openclaw update --yes\` manually`,
+      );
+    }
+
+    if (exitResult.code !== 0) {
+      const stderr = Buffer.concat(stderrChunks).toString("utf-8").trim();
+      const detail = exitResult.signal
+        ? `killed by ${exitResult.signal}`
+        : `exited ${exitResult.code}`;
+      throw new Error(
+        `systemd-run ${detail}${stderr ? `: ${stderr}` : ""} — run \`openclaw update --yes\` manually`,
+      );
+    }
+
+    return {
+      status: "started",
+      command: commandLabel,
+      logPath,
+    };
   }
+
+  const child = spawn(execPath, [scriptPath, paramsPath], {
+    cwd: params.root,
+    env,
+    detached: true,
+    stdio: "ignore",
+  });
 
   child.on("error", () => {});
   child.unref();
-
-  if (params.supervisor === "systemd" && !child.pid) {
-    throw new Error(
-      "systemd-run failed to launch update handoff — run `openclaw update --yes` manually",
-    );
-  }
 
   return {
     status: "started",
