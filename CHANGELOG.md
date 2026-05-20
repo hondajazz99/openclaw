@@ -10,6 +10,8 @@ Docs: https://docs.openclaw.ai
 - Providers/xAI: add device-code OAuth login so remote and headless setups can authorize xAI without a localhost browser callback. (#84005) Thanks @fuller-stack-dev.
 
 ### Fixes
+ 
+- Agents/session-write-lock: extend the payload-less orphan-lock init grace from 5 s to 30 s. Fixes #80686. Thanks @wAngByg.
 
 - Agents/code mode: spell out the `exec` tool's JavaScript/TypeScript, no Node module, and catalog-bridge constraints in model-visible schema text so agents can use enabled tools without trial-and-error. (#84269) Thanks @Kaspre.
 - CLI/message: include a stable top-level `messageId` in `openclaw message --json` output when channel sends return one. (#84191) Thanks @100menotu001.
