@@ -795,12 +795,13 @@ describe("memory recall doctor integration", () => {
   });
 
   function createPrompter(overrides: Partial<DoctorPrompter> = {}): DoctorPrompter {
-    return {
+    const base: DoctorPrompter = {
       confirm: vi.fn(async () => true),
       confirmAutoFix: vi.fn(async () => true),
       confirmAggressiveAutoFix: vi.fn(async () => true),
       confirmRuntimeRepair: vi.fn(async () => true),
       select: vi.fn(async (_params, fallback) => fallback),
+      note: vi.fn(),
       shouldRepair: true,
       shouldForce: false,
       repairMode: {
@@ -810,8 +811,8 @@ describe("memory recall doctor integration", () => {
         canPrompt: true,
         updateInProgress: false,
       },
-      ...overrides,
     };
+    return { ...base, ...overrides, note: overrides.note ?? base.note };
   }
 
   it("notes recall-store audit problems with doctor guidance", async () => {
