@@ -41,12 +41,27 @@ export interface HealthFinding {
 
 export type HealthCheckMode = "doctor" | "lint" | "fix";
 
+export interface HealthPresentationNote {
+  readonly message: string;
+  readonly title?: string;
+}
+
+export type HealthPresentationNoteSink = (note: HealthPresentationNote) => void | Promise<void>;
+
 export interface HealthCheckContext {
   readonly mode: HealthCheckMode;
   readonly runtime: RuntimeEnv;
   readonly cfg: OpenClawConfig;
   readonly cwd?: string;
   readonly configPath?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly doctor?: {
+    readonly options?: {
+      readonly nonInteractive?: boolean;
+    };
+    readonly confirm?: (params: { message: string; initialValue?: boolean }) => Promise<boolean>;
+    readonly repairNote?: HealthPresentationNoteSink;
+  };
 }
 
 export interface HealthRepairContext extends Omit<HealthCheckContext, "mode"> {
@@ -70,12 +85,29 @@ export interface HealthRepairEffect {
   readonly dryRunSafe?: boolean;
 }
 
+export interface HealthCheckDetectionResult {
+  readonly findings: readonly HealthFinding[];
+  readonly notes?: readonly HealthPresentationNote[];
+}
+
+export type HealthCheckDetectionOutput = readonly HealthFinding[] | HealthCheckDetectionResult;
+
+export function normalizeHealthCheckDetectionOutput(
+  output: HealthCheckDetectionOutput,
+): HealthCheckDetectionResult {
+  if ("findings" in output) {
+    return output;
+  }
+  return { findings: output };
+}
+
 export interface HealthRepairResult {
   readonly status?: "repaired" | "skipped" | "failed";
   readonly reason?: string;
   readonly config?: OpenClawConfig;
   readonly changes: readonly string[];
   readonly warnings?: readonly string[];
+  readonly notes?: readonly HealthPresentationNote[];
   readonly diffs?: readonly HealthRepairDiff[];
   readonly effects?: readonly HealthRepairEffect[];
 }
@@ -91,7 +123,7 @@ export interface HealthCheck {
   readonly kind: "core" | "plugin";
   readonly description: string;
   readonly source?: string;
-  detect(ctx: HealthCheckContext, scope?: HealthCheckScope): Promise<readonly HealthFinding[]>;
+  detect(ctx: HealthCheckContext, scope?: HealthCheckScope): Promise<HealthCheckDetectionOutput>;
   repair?(
     ctx: HealthRepairContext,
     findings: readonly HealthFinding[],
