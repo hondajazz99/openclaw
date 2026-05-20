@@ -640,7 +640,7 @@ describe("doctor health contributions", () => {
     expect(mocks.note).not.toHaveBeenCalledWith(expect.any(String), "Doctor preview");
   });
 
-  it("runs converted contributions during dry-run previews", async () => {
+  it("routes converted contributions through structured checks during human dry-run previews", async () => {
     const run = vi.fn(async () => undefined);
     const contribution = {
       id: "doctor:shell-completion",
@@ -666,7 +666,8 @@ describe("doctor health contributions", () => {
 
     await runDoctorHealthContribution(ctx, contribution);
 
-    expect(run).toHaveBeenCalledWith(ctx);
+    expect(run).not.toHaveBeenCalled();
+    expect(mocks.detectShellCompletionHealth).toHaveBeenCalledWith({ dryRun: true });
     expect(mocks.note).not.toHaveBeenCalledWith(expect.any(String), "Doctor preview");
   });
 

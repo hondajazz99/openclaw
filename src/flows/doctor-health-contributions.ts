@@ -289,7 +289,7 @@ export async function runDoctorHealthContribution(
     return;
   }
   if (
-    ctx.previewReport !== undefined &&
+    isDoctorRepairPreview(ctx) &&
     contribution.previewSupport === "safe" &&
     contribution.healthCheckIds.length > 0
   ) {
