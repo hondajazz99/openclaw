@@ -1,5 +1,5 @@
-import { listHealthChecks } from "./health-check-registry.js";
 import { scrubDoctorErrorMessage } from "./doctor-error-message.js";
+import { listHealthChecks } from "./health-check-registry.js";
 import {
   HEALTH_FINDING_SEVERITY_RANK,
   healthFindingMeetsSeverity,
@@ -7,6 +7,8 @@ import {
   type HealthCheckContext,
   type HealthFinding,
   type HealthFindingSeverity,
+  type HealthPresentationNote,
+  normalizeHealthCheckDetectionOutput,
 } from "./health-checks.js";
 
 export interface DoctorLintRunOptions {
@@ -17,6 +19,7 @@ export interface DoctorLintRunOptions {
 
 export interface DoctorLintRunResult {
   readonly findings: readonly HealthFinding[];
+  readonly notes: readonly HealthPresentationNote[];
   readonly checksRun: number;
   readonly checksSkipped: number;
 }
@@ -41,6 +44,7 @@ export async function runDoctorLintChecks(
   });
 
   const findings: HealthFinding[] = [];
+  const notes: HealthPresentationNote[] = [];
   for (const id of only) {
     if (!allIds.has(id)) {
       findings.push({
@@ -53,8 +57,9 @@ export async function runDoctorLintChecks(
   }
   for (const check of selected) {
     try {
-      const out = await check.detect(ctx);
-      for (const f of out) {
+      const out = normalizeHealthCheckDetectionOutput(await check.detect(ctx));
+      notes.push(...(out.notes ?? []));
+      for (const f of out.findings) {
         findings.push(f);
       }
     } catch (err) {
@@ -70,6 +75,7 @@ export async function runDoctorLintChecks(
 
   return {
     findings,
+    notes,
     checksRun: selected.length,
     checksSkipped: all.length - selected.length,
   };
