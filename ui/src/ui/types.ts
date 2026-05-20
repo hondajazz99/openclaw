@@ -669,7 +669,7 @@ export type SkillsStatusConfigCheck = {
 
 export type SkillInstallOption = {
   id: string;
-  kind: "brew" | "node" | "go" | "uv" | "download";
+  kind: "brew" | "node" | "go" | "uv";
   label: string;
   bins: string[];
 };
@@ -688,11 +688,7 @@ export type SkillStatusEntry = {
   always: boolean;
   disabled: boolean;
   blockedByAllowlist: boolean;
-  blockedByAgentFilter?: boolean;
   eligible: boolean;
-  modelVisible?: boolean;
-  userInvocable?: boolean;
-  commandVisible?: boolean;
   requirements: {
     bins: string[];
     env: string[];
@@ -707,19 +703,11 @@ export type SkillStatusEntry = {
   };
   configChecks: SkillsStatusConfigCheck[];
   install: SkillInstallOption[];
-  agentInterface?: {
-    displayName: string;
-    shortDescription?: string;
-    defaultPrompt?: string;
-    filePath: string;
-  };
 };
 
 export type SkillStatusReport = {
   workspaceDir: string;
   managedSkillsDir: string;
-  agentId?: string;
-  agentSkillFilter?: string[];
   skills: SkillStatusEntry[];
 };
 

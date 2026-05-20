@@ -45,7 +45,6 @@ describe("buildCliRespawnPlan", () => {
       env: {},
       execArgv: [],
       autoNodeExtraCaCerts: "/etc/ssl/certs/ca-certificates.crt",
-    platform: "linux",
     });
 
     const respawnPlan = expectCliRespawnPlan(plan);
@@ -64,7 +63,6 @@ describe("buildCliRespawnPlan", () => {
         env: {},
         execArgv: [],
         autoNodeExtraCaCerts: "/etc/ssl/certs/ca-certificates.crt",
-      platform: "linux",
       });
 
       const respawnPlan = expectCliRespawnPlan(plan);
@@ -92,7 +90,6 @@ describe("buildCliRespawnPlan", () => {
       env: { NODE_EXTRA_CA_CERTS: "/custom/ca.pem" },
       execArgv: [],
       autoNodeExtraCaCerts: "/etc/ssl/certs/ca-certificates.crt",
-    platform: "linux",
     });
 
     const respawnPlan = expectCliRespawnPlan(plan);

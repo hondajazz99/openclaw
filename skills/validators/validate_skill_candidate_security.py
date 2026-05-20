@@ -9,7 +9,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-
 REQUIRED_FIELDS = [
     "source_name",
     "source_url",

@@ -1,4 +1,3 @@
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import {
@@ -162,11 +161,11 @@ describe("memory dreaming host helpers", () => {
 
     expect(resolveMemoryDreamingWorkspaces(cfg)).toEqual([
       {
-        workspaceDir: path.resolve("/workspace/shared"),
+        workspaceDir: "/workspace/shared",
         agentIds: ["alpha", "gamma"],
       },
       {
-        workspaceDir: path.resolve("/workspace/beta"),
+        workspaceDir: "/workspace/beta",
         agentIds: ["beta"],
       },
     ]);
@@ -189,15 +188,15 @@ describe("memory dreaming host helpers", () => {
       }),
     ).toEqual([
       {
-        workspaceDir: path.resolve("/workspace/agi-ceo"),
+        workspaceDir: "/workspace/agi-ceo",
         agentIds: ["agi-ceo"],
       },
       {
-        workspaceDir: path.resolve("/workspace/agi-cdo"),
+        workspaceDir: "/workspace/agi-cdo",
         agentIds: ["agi-cdo"],
       },
       {
-        workspaceDir: path.resolve("/workspace/main"),
+        workspaceDir: "/workspace/main",
         agentIds: ["main"],
       },
     ]);
@@ -214,7 +213,7 @@ describe("memory dreaming host helpers", () => {
 
     expect(resolveMemoryDreamingWorkspaces(cfg)).toEqual([
       {
-        workspaceDir: path.resolve("/workspace"),
+        workspaceDir: "/workspace",
         agentIds: ["main"],
       },
     ]);

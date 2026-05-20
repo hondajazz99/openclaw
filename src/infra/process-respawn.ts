@@ -34,7 +34,6 @@ function spawnDetachedGatewayProcess(opts: GatewayRespawnOptions = {}): {
     env: opts.env ? { ...process.env, ...opts.env } : process.env,
     detached: true,
     stdio: "inherit",
-    windowsHide: process.platform === "win32",
   });
   child.unref();
   return { child, pid: child.pid ?? undefined };

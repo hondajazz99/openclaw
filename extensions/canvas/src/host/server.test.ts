@@ -383,15 +383,8 @@ describe("canvas host", () => {
       createdBundle = true;
     }
 
-    try {
-      await fs.symlink(path.join(process.cwd(), "package.json"), linkPath);
-      createdLink = true;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EPERM" && code !== "EACCES" && code !== "ENOTSUP") {
-        throw error;
-      }
-    }
+    await fs.symlink(path.join(process.cwd(), "package.json"), linkPath);
+    createdLink = true;
 
     try {
       const res = await captureA2uiResponse(`${A2UI_PATH}/`);
