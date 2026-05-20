@@ -16,6 +16,7 @@ export type PolicyAttestation = {
 
 export type PolicyEvidence = {
   readonly channels: readonly PolicyChannelEvidence[];
+  readonly tools: readonly PolicyToolEvidence[];
 };
 
 export type PolicyChannelEvidence = {
@@ -23,6 +24,16 @@ export type PolicyChannelEvidence = {
   readonly provider: string;
   readonly source: string;
   readonly enabled?: boolean;
+};
+
+export type PolicyToolEvidence = {
+  readonly id: string;
+  readonly source: string;
+  readonly line: number;
+  readonly risk?: string;
+  readonly sensitivity?: string;
+  readonly owner?: string;
+  readonly capabilities?: readonly string[];
 };
 
 const RESERVED_CHANNEL_CONFIG_KEYS = new Set(["defaults", "modelByChannel"]);
@@ -82,9 +93,13 @@ export function createPolicyAttestation(input: {
   };
 }
 
-export function collectPolicyEvidence(cfg: Record<string, unknown>): PolicyEvidence {
+export function collectPolicyEvidence(
+  cfg: Record<string, unknown>,
+  options: { readonly toolsRaw?: string } = {},
+): PolicyEvidence {
   return {
     channels: scanPolicyChannels(cfg),
+    tools: options.toolsRaw === undefined ? [] : scanPolicyTools(options.toolsRaw),
   };
 }
 
@@ -108,6 +123,82 @@ export function scanPolicyChannels(cfg: Record<string, unknown>): readonly Polic
       }
       return entry;
     });
+}
+
+export function scanPolicyTools(raw: string): readonly PolicyToolEvidence[] {
+  return scanPolicyToolHeaders(raw);
+}
+
+function scanPolicyToolHeaders(raw: string): readonly PolicyToolEvidence[] {
+  const lines = raw.split(/\r?\n/);
+  const toolsHeading = lines.findIndex((line) => /^##\s+tools\s*$/i.test(line.trim()));
+  if (toolsHeading < 0) {
+    return [];
+  }
+  const nextHeading = lines.findIndex(
+    (line, index) => index > toolsHeading && /^##\s+\S+/.test(line.trim()),
+  );
+  const body = lines.slice(toolsHeading + 1, nextHeading < 0 ? undefined : nextHeading);
+  return body.flatMap((line, index): readonly PolicyToolEvidence[] => {
+    const match = /^###\s+([^\s#]+)(.*)$/.exec(line);
+    if (match === null) {
+      return [];
+    }
+    const id = match[1].trim();
+    const meta = match[2] ?? "";
+    const entry: {
+      id: string;
+      source: string;
+      line: number;
+      risk?: string;
+      sensitivity?: string;
+      owner?: string;
+      capabilities?: readonly string[];
+    } = {
+      id,
+      source: `oc://TOOLS.md/tools/${id}`,
+      line: toolsHeading + index + 2,
+    };
+    const risk = riskFromMeta(meta);
+    const sensitivity = /\bsensitivity\s*:\s*([a-z0-9_-]+)\b/i.exec(meta)?.[1]?.toLowerCase();
+    const owner = /\bowner\s*:\s*([^\s#]+)\b/i.exec(meta)?.[1];
+    const capabilities = meta.match(/\b[A-Z][A-Z0-9_]{2,}\b/g) ?? [];
+    if (risk !== undefined) {
+      entry.risk = risk;
+    }
+    if (sensitivity !== undefined) {
+      entry.sensitivity = sensitivity;
+    }
+    if (owner !== undefined) {
+      entry.owner = owner;
+    }
+    if (capabilities.length > 0) {
+      entry.capabilities = capabilities;
+    }
+    return [entry];
+  });
+}
+
+function riskFromMeta(meta: string): string | undefined {
+  const namedRisk = /\brisk\s*:\s*([a-z0-9_-]+)\b/i.exec(meta)?.[1];
+  if (namedRisk !== undefined) {
+    return namedRisk.toLowerCase();
+  }
+  const alias = /\bR([0-5])\b/.exec(meta)?.[1];
+  switch (alias) {
+    case "0":
+    case "1":
+      return "low";
+    case "2":
+    case "3":
+      return "medium";
+    case "4":
+      return "high";
+    case "5":
+      return "critical";
+    default:
+      return undefined;
+  }
 }
 
 function configuredChannels(cfg: Record<string, unknown>): Record<string, unknown> {
