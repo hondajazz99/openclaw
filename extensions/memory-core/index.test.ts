@@ -196,6 +196,133 @@ describe("buildMemoryFlushPlan", () => {
     expect(plan?.model).toBe("ollama/qwen3:8b");
   });
 
+  it("honors per-agent memoryFlush overrides", () => {
+    const plan = buildMemoryFlushPlan({
+      cfg: {
+        agents: {
+          defaults: {
+            compaction: {
+              reserveTokensFloor: 20_000,
+              memoryFlush: {
+                model: "ollama/qwen3:8b",
+                softThresholdTokens: 4_000,
+                forceFlushTranscriptBytes: "2mb",
+                prompt: "Default prompt",
+                systemPrompt: "Default system prompt",
+              },
+            },
+          },
+          list: [
+            {
+              id: "main",
+              compaction: {
+                reserveTokensFloor: 12_345,
+                memoryFlush: {
+                  model: "openai/gpt-5.4-mini",
+                  softThresholdTokens: 123,
+                  forceFlushTranscriptBytes: "3mb",
+                  prompt: "Agent prompt",
+                  systemPrompt: "Agent system prompt",
+                },
+              },
+            },
+          ],
+        },
+      },
+      agentId: "main",
+    });
+
+    expect(plan?.model).toBe("openai/gpt-5.4-mini");
+    expect(plan?.softThresholdTokens).toBe(123);
+    expect(plan?.forceFlushTranscriptBytes).toBe(3 * 1024 * 1024);
+    expect(plan?.reserveTokensFloor).toBe(12_345);
+    expect(plan?.prompt).toContain("Agent prompt");
+    expect(plan?.systemPrompt).toContain("Agent system prompt");
+    expect(plan?.prompt).not.toContain("Default prompt");
+  });
+
+  it("does not inherit memoryFlush or reserve floor when per-agent compaction is empty", () => {
+    const plan = buildMemoryFlushPlan({
+      cfg: {
+        agents: {
+          defaults: {
+            compaction: {
+              reserveTokensFloor: 12_345,
+              memoryFlush: {
+                model: "ollama/qwen3:8b",
+                softThresholdTokens: 123,
+                forceFlushTranscriptBytes: "3mb",
+                prompt: "Default prompt",
+                systemPrompt: "Default system prompt",
+              },
+            },
+          },
+          list: [{ id: "main", compaction: {} }],
+        },
+      },
+      agentId: "main",
+    });
+
+    expect(plan?.model).toBeUndefined();
+    expect(plan?.softThresholdTokens).toBe(DEFAULT_MEMORY_FLUSH_SOFT_TOKENS);
+    expect(plan?.forceFlushTranscriptBytes).toBe(DEFAULT_MEMORY_FLUSH_FORCE_TRANSCRIPT_BYTES);
+    expect(plan?.reserveTokensFloor).toBe(20_000);
+    expect(plan?.prompt).toContain(DEFAULT_MEMORY_FLUSH_PROMPT[0]);
+    expect(plan?.prompt).not.toContain("Default prompt");
+    expect(plan?.systemPrompt).not.toContain("Default system prompt");
+  });
+
+  it("does not inherit memoryFlush or reserve floor when per-agent compaction is partial", () => {
+    const plan = buildMemoryFlushPlan({
+      cfg: {
+        agents: {
+          defaults: {
+            compaction: {
+              reserveTokensFloor: 12_345,
+              memoryFlush: {
+                model: "ollama/qwen3:8b",
+                softThresholdTokens: 123,
+                forceFlushTranscriptBytes: "3mb",
+              },
+            },
+          },
+          list: [{ id: "main", compaction: { keepRecentTokens: 12_000 } }],
+        },
+      },
+      agentId: "main",
+    });
+
+    expect(plan?.model).toBeUndefined();
+    expect(plan?.softThresholdTokens).toBe(DEFAULT_MEMORY_FLUSH_SOFT_TOKENS);
+    expect(plan?.forceFlushTranscriptBytes).toBe(DEFAULT_MEMORY_FLUSH_FORCE_TRANSCRIPT_BYTES);
+    expect(plan?.reserveTokensFloor).toBe(20_000);
+  });
+
+  it("honors per-agent disable overrides", () => {
+    expect(
+      buildMemoryFlushPlan({
+        cfg: {
+          agents: {
+            defaults: {
+              compaction: {
+                memoryFlush: { enabled: true },
+              },
+            },
+            list: [
+              {
+                id: "main",
+                compaction: {
+                  memoryFlush: { enabled: false },
+                },
+              },
+            ],
+          },
+        },
+        agentId: "main",
+      }),
+    ).toBeNull();
+  });
+
   it("falls back to defaults when numeric values are invalid", () => {
     const plan = buildMemoryFlushPlan({
       cfg: {

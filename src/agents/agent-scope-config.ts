@@ -18,6 +18,8 @@ export type ResolvedAgentConfig = {
   agentDir?: string;
   systemPromptOverride?: AgentEntry["systemPromptOverride"];
   model?: AgentEntry["model"];
+  compaction?: AgentEntry["compaction"];
+  contextPruning?: AgentEntry["contextPruning"];
   thinkingDefault?: AgentEntry["thinkingDefault"];
   verboseDefault?: AgentDefaultsConfig["verboseDefault"];
   reasoningDefault?: AgentEntry["reasoningDefault"];
@@ -122,6 +124,14 @@ export function resolveAgentConfig(
       typeof entry.model === "string" || (entry.model && typeof entry.model === "object")
         ? entry.model
         : undefined,
+    compaction:
+      typeof entry.compaction === "object" && entry.compaction
+        ? entry.compaction
+        : agentDefaults?.compaction,
+    contextPruning:
+      typeof entry.contextPruning === "object" && entry.contextPruning
+        ? entry.contextPruning
+        : agentDefaults?.contextPruning,
     thinkingDefault: entry.thinkingDefault,
     verboseDefault: entry.verboseDefault ?? agentDefaults?.verboseDefault,
     reasoningDefault: entry.reasoningDefault,
@@ -154,6 +164,32 @@ export function resolveAgentConfig(
     sandbox: entry.sandbox,
     tools: entry.tools,
   };
+}
+
+export function resolveAgentCompactionConfig(
+  cfg: OpenClawConfig | undefined,
+  agentId?: string | null,
+): AgentEntry["compaction"] | undefined {
+  if (!cfg) {
+    return undefined;
+  }
+  if (agentId) {
+    return resolveAgentConfig(cfg, agentId)?.compaction ?? cfg.agents?.defaults?.compaction;
+  }
+  return cfg.agents?.defaults?.compaction;
+}
+
+export function resolveAgentContextPruningConfig(
+  cfg: OpenClawConfig | undefined,
+  agentId?: string | null,
+): AgentEntry["contextPruning"] | undefined {
+  if (!cfg) {
+    return undefined;
+  }
+  if (agentId) {
+    return resolveAgentConfig(cfg, agentId)?.contextPruning ?? cfg.agents?.defaults?.contextPruning;
+  }
+  return cfg.agents?.defaults?.contextPruning;
 }
 
 export function resolveAgentContextLimits(
