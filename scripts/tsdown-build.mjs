@@ -297,21 +297,7 @@ export async function runTsdownBuildInvocation(invocation, params = {}) {
   let settled = false;
   let lastOutputAt = Date.now();
 
-  let child;
-  try {
-    child = spawn(invocation.command, invocation.args, invocation.options);
-  } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? error.code : "UNKNOWN";
-    const canDowngradeStdio = Array.isArray(invocation.options?.stdio);
-    if (code === "EPERM" && canDowngradeStdio) {
-      child = spawn(invocation.command, invocation.args, {
-        ...invocation.options,
-        stdio: "inherit",
-      });
-    } else {
-      throw error;
-    }
-  }
+  const child = spawn(invocation.command, invocation.args, invocation.options);
   const pidText = child.pid ? ` pid=${child.pid}` : "";
 
   function markOutput() {
