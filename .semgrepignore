@@ -102,3 +102,11 @@ scripts/lib/vitest-*
 # the symlinks is redundant with scanning the underlying AGENTS.md and
 # breaks opengrep's PR-diff scan when a new CLAUDE.md symlink is added.
 CLAUDE.md
+
+# ----------------------------------------------------------------------------
+# Strategy engine data lookup tables
+# ----------------------------------------------------------------------------
+# Commodity code mapping tables contain short ISO/exchange codes (e.g. "CC"
+# for Cocoa, "KC" for Coffee) that false-positive on env-var-override rules
+# because they share names with common host environment variables.
+scripts/strategy-engine/data/
