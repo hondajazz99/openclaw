@@ -247,6 +247,18 @@ describe("sanitizeUserFacingText", () => {
     expect(sanitizeUserFacingText(input)).toBe("Let me check that.\n\nDone.");
   });
 
+  it("strips leaked reasoning preambles before user-facing delivery", () => {
+    const input = [
+      "Sophie is being warm, reflective, and a little teasing herself.",
+      "I should respond with warmth but also acknowledge the boundary.",
+      "Bold little girls with precision tools and growing souls.",
+    ].join("\n");
+
+    expect(sanitizeUserFacingText(input)).toBe(
+      "Bold little girls with precision tools and growing souls.",
+    );
+  });
+
   it("preserves MiniMax tool-call XML examples in user-facing code spans", () => {
     const inline = 'Use `<minimax:tool_call><invoke name="exec">x</invoke></minimax:tool_call>`.';
     const fenced = [
