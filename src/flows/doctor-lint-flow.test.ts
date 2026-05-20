@@ -36,6 +36,22 @@ describe("runDoctorLintChecks", () => {
     expect(result.findings.map((finding) => finding.checkId)).toEqual(["a"]);
   });
 
+  it("keeps detect notes separate from lint findings", async () => {
+    const result = await runDoctorLintChecks(ctx, {
+      checks: [
+        check("note-only", async () => ({
+          findings: [],
+          notes: [{ title: "Doctor context", message: "Informational doctor note." }],
+        })),
+      ],
+    });
+
+    expect(result.findings).toEqual([]);
+    expect(result.notes).toEqual([
+      { title: "Doctor context", message: "Informational doctor note." },
+    ]);
+  });
+
   it("turns thrown checks into error findings", async () => {
     const result = await runDoctorLintChecks(ctx, {
       checks: [

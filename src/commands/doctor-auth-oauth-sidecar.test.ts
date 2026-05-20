@@ -19,6 +19,7 @@ function makePrompter(shouldRepair: boolean): DoctorPrompter {
     confirmAggressiveAutoFix: vi.fn(async () => shouldRepair),
     confirmRuntimeRepair: vi.fn(async () => shouldRepair),
     select: vi.fn(async (_params, fallback) => fallback),
+    note: vi.fn(),
     shouldRepair,
     shouldForce: false,
     repairMode: {

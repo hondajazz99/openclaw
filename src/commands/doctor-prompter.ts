@@ -1,5 +1,6 @@
 import { confirm, select } from "@clack/prompts";
 import type { RuntimeEnv } from "../runtime.js";
+import { note } from "../terminal/note.js";
 import { stylePromptHint, stylePromptMessage } from "../terminal/prompt-style.js";
 import {
   resolveDoctorRepairMode,
@@ -22,6 +23,7 @@ export type DoctorPrompter = {
   confirmAggressiveAutoFix: (params: Parameters<typeof confirm>[0]) => Promise<boolean>;
   confirmRuntimeRepair: (params: DoctorRuntimeRepairConfirmParams) => Promise<boolean>;
   select: <T>(params: Parameters<typeof select>[0], fallback: T) => Promise<T>;
+  note: typeof note;
   shouldRepair: boolean;
   shouldForce: boolean;
   repairMode: DoctorRepairMode;
@@ -114,6 +116,9 @@ export function createDoctorPrompter(params: {
         }),
         params.runtime,
       ) as T;
+    },
+    note: (message, title) => {
+      note(message, title);
     },
     shouldRepair: repairMode.shouldRepair,
     shouldForce: repairMode.shouldForce,
