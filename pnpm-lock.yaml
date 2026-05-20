@@ -804,12 +804,6 @@ importers:
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
 
-  extensions/hermes-agent:
-    devDependencies:
-      '@openclaw/plugin-sdk':
-        specifier: workspace:*
-        version: link:../../packages/plugin-sdk
-
   extensions/image-generation-core:
     devDependencies:
       '@openclaw/plugin-sdk':
