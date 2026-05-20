@@ -1,12 +1,16 @@
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withTempDir } from "../test-helpers/temp-dir.js";
 import {
   JsonFileReadError,
+  clearJsonReadCache,
   createAsyncLock,
   readDurableJsonFile,
   readJsonFile,
+  readRootJsonObjectSync,
   writeJsonAtomic,
   writeTextAtomic,
 } from "./json-files.js";
@@ -146,6 +150,40 @@ describe("json file helpers", () => {
       expect(fileStat.isSymbolicLink()).toBe(true);
       await expect(fs.readFile(outsidePath, "utf8")).resolves.toBe("outside");
     });
+  });
+
+  it("readRootJsonObjectSync keys the cache on safety-relevant options", () => {
+    const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), "openclaw-json-root-cache-options-"));
+    try {
+      const filePath = path.join(dir, "manifest.json");
+      fsSync.writeFileSync(filePath, '{"name":"x"}', "utf8");
+      clearJsonReadCache();
+
+      const strictA = readRootJsonObjectSync({
+        rootDir: dir,
+        relativePath: "manifest.json",
+        boundaryLabel: "test",
+        rejectHardlinks: true,
+      });
+      const strictB = readRootJsonObjectSync({
+        rootDir: dir,
+        relativePath: "manifest.json",
+        boundaryLabel: "test",
+        rejectHardlinks: true,
+      });
+      expect(strictB).toBe(strictA);
+
+      const permissive = readRootJsonObjectSync({
+        rootDir: dir,
+        relativePath: "manifest.json",
+        boundaryLabel: "test",
+        rejectHardlinks: false,
+      });
+      expect(permissive).not.toBe(strictA);
+    } finally {
+      clearJsonReadCache();
+      fsSync.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([

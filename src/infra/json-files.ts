@@ -1,5 +1,125 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  readRootJsonObjectSync as rawReadRootJsonObjectSync,
+  tryReadJsonSync as rawTryReadJsonSync,
+} from "@openclaw/fs-safe/json";
 import "./fs-safe-defaults.js";
 import { replaceFileAtomic } from "./replace-file.js";
+
+// Tension with src/plugins/CLAUDE.md "no persistent metadata caches" — landed
+// as a pragmatic floor while the redundant read amplifier upstream is still
+// being chased. Remove once the root cause (snapshot/registry rebuild churn,
+// see https://github.com/openclaw/openclaw/pull/84351) is fixed.
+type CacheEntry = { value: unknown; mtimeMs: bigint; size: bigint; ino: bigint };
+const jsonReadCache = new Map<string, CacheEntry>();
+
+function isJsonReadCacheDisabled(): boolean {
+  return process.env.OPENCLAW_DISABLE_JSON_READ_CACHE === "1";
+}
+
+function statOrUndefined(filePath: string): fs.BigIntStats | undefined {
+  try {
+    return fs.statSync(filePath, { bigint: true });
+  } catch {
+    return undefined;
+  }
+}
+
+function statMatches(entry: CacheEntry, stat: fs.BigIntStats): boolean {
+  return entry.mtimeMs === stat.mtimeMs && entry.size === stat.size && entry.ino === stat.ino;
+}
+
+export function clearJsonReadCache(): void {
+  jsonReadCache.clear();
+}
+
+export const tryReadJsonSync = ((...args: unknown[]) => {
+  const filePath = args[0];
+  if (typeof filePath !== "string" || isJsonReadCacheDisabled()) {
+    return (rawTryReadJsonSync as (...a: unknown[]) => unknown)(...args);
+  }
+  const key = path.resolve(filePath);
+  const stat = statOrUndefined(key);
+  if (!stat) {
+    jsonReadCache.delete(key);
+    return (rawTryReadJsonSync as (...a: unknown[]) => unknown)(...args);
+  }
+  const entry = jsonReadCache.get(key);
+  if (entry && statMatches(entry, stat)) {
+    return entry.value;
+  }
+  const result = (rawTryReadJsonSync as (...a: unknown[]) => unknown)(...args);
+  if (result !== null && result !== undefined) {
+    jsonReadCache.set(key, {
+      value: result,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      ino: stat.ino,
+    });
+  }
+  return result;
+}) as typeof rawTryReadJsonSync;
+export const readJsonFileSync = tryReadJsonSync;
+
+function describeOptionsKey(params: Record<string, unknown>): string | null {
+  const safeEntries: [string, string | number | boolean | null][] = [];
+  for (const k of Object.keys(params).toSorted()) {
+    if (k === "rootDir" || k === "relativePath") {
+      continue;
+    }
+    const v = params[k];
+    if (v === null) {
+      safeEntries.push([k, null]);
+    } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      safeEntries.push([k, v]);
+    } else {
+      return null;
+    }
+  }
+  return JSON.stringify(safeEntries);
+}
+
+export const readRootJsonObjectSync = ((...args: unknown[]) => {
+  const params = args[0];
+  if (!params || typeof params !== "object" || isJsonReadCacheDisabled()) {
+    return (rawReadRootJsonObjectSync as (...a: unknown[]) => unknown)(...args);
+  }
+  const rootDir = (params as { rootDir?: unknown }).rootDir;
+  const relativePath = (params as { relativePath?: unknown }).relativePath;
+  if (typeof rootDir !== "string" || typeof relativePath !== "string") {
+    return (rawReadRootJsonObjectSync as (...a: unknown[]) => unknown)(...args);
+  }
+  // Cache key must distinguish security-relevant options (rejectHardlinks,
+  // maxBytes, rootRealPath, boundaryLabel, ...) so a permissive earlier read
+  // cannot serve a strict later read. Non-primitive option values bypass the
+  // cache rather than risk a partial key.
+  const optionsKey = describeOptionsKey(params as Record<string, unknown>);
+  if (optionsKey === null) {
+    return (rawReadRootJsonObjectSync as (...a: unknown[]) => unknown)(...args);
+  }
+  const resolvedPath = path.resolve(rootDir, relativePath);
+  const key = `${resolvedPath}|${optionsKey}`;
+  const stat = statOrUndefined(resolvedPath);
+  if (!stat) {
+    jsonReadCache.delete(key);
+    return (rawReadRootJsonObjectSync as (...a: unknown[]) => unknown)(...args);
+  }
+  const entry = jsonReadCache.get(key);
+  if (entry && statMatches(entry, stat)) {
+    return entry.value;
+  }
+  const result = (rawReadRootJsonObjectSync as (...a: unknown[]) => unknown)(...args);
+  if (result && typeof result === "object" && (result as { ok?: unknown }).ok === true) {
+    jsonReadCache.set(key, {
+      value: result,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      ino: stat.ino,
+    });
+  }
+  return result;
+}) as typeof rawReadRootJsonObjectSync;
 
 export {
   JsonFileReadError,
@@ -8,13 +128,10 @@ export {
   readJsonIfExists,
   readJsonIfExists as readDurableJsonFile,
   readJsonSync,
-  readRootJsonObjectSync,
   readRootJsonSync,
   readRootStructuredFileSync,
   tryReadJson,
   tryReadJson as readJsonFile,
-  tryReadJsonSync,
-  tryReadJsonSync as readJsonFileSync,
   writeJson,
   writeJson as writeJsonAtomic,
   writeJsonSync,
