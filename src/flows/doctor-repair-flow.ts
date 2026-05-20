@@ -1,9 +1,11 @@
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { scrubDoctorErrorMessage } from "./doctor-error-message.js";
 import { listHealthChecks } from "./health-check-registry.js";
+import { normalizeHealthCheckDetectionOutput } from "./health-checks.js";
 import type {
   HealthCheck,
   HealthFinding,
+  HealthPresentationNote,
   HealthRepairContext,
   HealthRepairDiff,
   HealthRepairEffect,
@@ -18,9 +20,11 @@ export interface DoctorRepairRunOptions {
 export interface DoctorRepairRunResult {
   readonly config: OpenClawConfig;
   readonly findings: readonly HealthFinding[];
+  readonly detectionNotes: readonly HealthPresentationNote[];
   readonly remainingFindings: readonly HealthFinding[];
   readonly changes: readonly string[];
   readonly warnings: readonly string[];
+  readonly repairNotes: readonly HealthPresentationNote[];
   readonly diffs: readonly HealthRepairDiff[];
   readonly effects: readonly HealthRepairEffect[];
   readonly checksRun: number;
@@ -34,9 +38,11 @@ export async function runDoctorHealthRepairs(
 ): Promise<DoctorRepairRunResult> {
   const checks = opts.checks ?? listHealthChecks();
   const findings: HealthFinding[] = [];
+  const detectionNotes: HealthPresentationNote[] = [];
   const remainingFindings: HealthFinding[] = [];
   const changes: string[] = [];
   const warnings: string[] = [];
+  const repairNotes: HealthPresentationNote[] = [];
   const diffs: HealthRepairDiff[] = [];
   const effects: HealthRepairEffect[] = [];
   let cfg = ctx.cfg;
@@ -47,7 +53,9 @@ export async function runDoctorHealthRepairs(
     const detectCtx: HealthRepairContext = { ...ctx, cfg };
     let checkFindings: readonly HealthFinding[];
     try {
-      checkFindings = await check.detect(detectCtx);
+      const detection = normalizeHealthCheckDetectionOutput(await check.detect(detectCtx));
+      checkFindings = detection.findings;
+      detectionNotes.push(...(detection.notes ?? []));
     } catch (err) {
       warnings.push(`${check.id} detect failed: ${scrubDoctorErrorMessage(err)}`);
       continue;
@@ -59,10 +67,22 @@ export async function runDoctorHealthRepairs(
 
     try {
       const result = await check.repair(
-        { ...ctx, cfg, dryRun: opts.dryRun === true, diff: opts.diff === true },
+        {
+          ...ctx,
+          cfg,
+          dryRun: opts.dryRun === true,
+          diff: opts.diff === true,
+          doctor: {
+            ...ctx.doctor,
+            repairNote: async (note) => {
+              await ctx.doctor?.repairNote?.(note);
+            },
+          },
+        },
         checkFindings,
       );
       warnings.push(...(result.warnings ?? []));
+      repairNotes.push(...(result.notes ?? []));
       diffs.push(...(result.diffs ?? []));
       effects.push(...(result.effects ?? []));
       const status = result.status ?? "repaired";
@@ -79,10 +99,10 @@ export async function runDoctorHealthRepairs(
         continue;
       }
       try {
-        const validationFindings = await check.detect(
-          { ...ctx, cfg },
-          createValidationScope(checkFindings),
+        const validation = normalizeHealthCheckDetectionOutput(
+          await check.detect({ ...ctx, cfg }, createValidationScope(checkFindings)),
         );
+        const validationFindings = validation.findings;
         remainingFindings.push(...validationFindings);
         checksValidated++;
         if (validationFindings.length > 0) {
@@ -99,9 +119,11 @@ export async function runDoctorHealthRepairs(
   return {
     config: cfg,
     findings,
+    detectionNotes,
     remainingFindings,
     changes,
     warnings,
+    repairNotes,
     diffs,
     effects,
     checksRun: checks.length,

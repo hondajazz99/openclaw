@@ -44,6 +44,7 @@ function makePrompter(confirmValue: boolean): DoctorPrompter {
     confirmAggressiveAutoFix: vi.fn().mockResolvedValue(confirmValue),
     confirmRuntimeRepair: vi.fn().mockResolvedValue(confirmValue),
     select: vi.fn().mockResolvedValue(""),
+    note: vi.fn(),
     shouldRepair: repairMode.shouldRepair,
     shouldForce: repairMode.shouldForce,
     repairMode,
