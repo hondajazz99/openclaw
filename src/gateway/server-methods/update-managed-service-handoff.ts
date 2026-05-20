@@ -3,7 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { resolveRestartSentinelPath } from "../../infra/restart-sentinel.js";
-import { SUPERVISOR_HINT_ENV_VARS } from "../../infra/supervisor-markers.js";
+import {
+  SUPERVISOR_HINT_ENV_VARS,
+  type RespawnSupervisor,
+} from "../../infra/supervisor-markers.js";
 import {
   CONTROL_PLANE_UPDATE_SENTINEL_META_ENV,
   type ControlPlaneUpdateSentinelMetaFile,
@@ -283,6 +286,7 @@ export async function startManagedServiceUpdateHandoff(params: {
   execPath?: string;
   argv1?: string;
   parentPid?: number;
+  supervisor?: RespawnSupervisor | null;
 }): Promise<ManagedServiceUpdateHandoffResult> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), MANAGED_SERVICE_UPDATE_HANDOFF_TEMP_PREFIX));
   const scriptPath = path.join(dir, "handoff.cjs");
@@ -321,12 +325,106 @@ export async function startManagedServiceUpdateHandoff(params: {
     [CONTROL_PLANE_UPDATE_SENTINEL_META_ENV]: metaPath,
     OPENCLAW_UPDATE_RUN_HANDOFF: "1",
   };
-  const child = spawn(params.execPath ?? process.execPath, [scriptPath, paramsPath], {
+  const execPath = params.execPath ?? process.execPath;
+  if (params.supervisor === "systemd") {
+    // Transient service unit (no --scope): systemd-run blocks until the
+    // unit is active, so exit 0 confirms the helper runs in its own
+    // cgroup — safe from KillMode=control-group on gateway restart.
+    // Forward the full environment into the transient service via --setenv.
+    // The `env` option on spawn() only affects the systemd-run client, not
+    // the service manager environment where the transient unit actually runs.
+    // Without forwarding, the helper loses PATH, HOME, OPENCLAW_HOME, proxy
+    // settings, etc. and can fail to locate or restart the gateway.
+    const setenvArgs: string[] = [];
+    for (const [key, value] of Object.entries(env)) {
+      if (value != null) {
+        setenvArgs.push(`--setenv=${key}=${value}`);
+      }
+    }
+
+    const child = spawn(
+      "systemd-run",
+      [
+        "--user",
+        "--unit",
+        `openclaw-update-${params.handoffId ?? "handoff"}`,
+        "--collect",
+        "--service-type=exec",
+        ...setenvArgs,
+        "--",
+        execPath,
+        scriptPath,
+        paramsPath,
+      ],
+      { cwd: params.root, env, stdio: ["ignore", "ignore", "pipe"] },
+    );
+
+    const stderrChunks: Buffer[] = [];
+    child.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+
+    const SYSTEMD_RUN_TIMEOUT_MS = 5_000;
+    const exitResult = await new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      error?: Error;
+    }>((resolve, reject) => {
+      let settled = false;
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill();
+        reject(
+          new Error("systemd-run did not exit within 5 s — run `openclaw update --yes` manually"),
+        );
+      }, SYSTEMD_RUN_TIMEOUT_MS);
+
+      const settle = (val: {
+        code: number | null;
+        signal: NodeJS.Signals | null;
+        error?: Error;
+      }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      };
+
+      child.on("error", (err: Error) => settle({ code: null, signal: null, error: err }));
+      child.on("close", (code, signal) => settle({ code, signal }));
+    });
+
+    if (exitResult.error) {
+      throw new Error(
+        `systemd-run failed to start: ${exitResult.error.message} — run \`openclaw update --yes\` manually`,
+      );
+    }
+
+    if (exitResult.code !== 0) {
+      const stderr = Buffer.concat(stderrChunks).toString("utf-8").trim();
+      const detail = exitResult.signal
+        ? `killed by ${exitResult.signal}`
+        : `exited ${exitResult.code}`;
+      throw new Error(
+        `systemd-run ${detail}${stderr ? `: ${stderr}` : ""} — run \`openclaw update --yes\` manually`,
+      );
+    }
+
+    return {
+      status: "started",
+      command: commandLabel,
+      logPath,
+    };
+  }
+
+  const child = spawn(execPath, [scriptPath, paramsPath], {
     cwd: params.root,
     env,
     detached: true,
     stdio: "ignore",
   });
+
+  child.on("error", () => {});
   child.unref();
 
   return {

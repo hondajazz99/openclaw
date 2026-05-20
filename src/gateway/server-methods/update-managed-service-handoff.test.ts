@@ -13,6 +13,13 @@ const { spawnMock } = vi.hoisted(() => ({
   spawnMock: vi.fn(() => ({
     pid: 24680,
     unref: vi.fn(),
+    kill: vi.fn(),
+    stderr: { on: vi.fn() },
+    on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+      if (event === "close") {
+        process.nextTick(() => cb(0, null));
+      }
+    }),
   })),
 }));
 
@@ -273,6 +280,149 @@ describe("managed service update handoff", () => {
     await expect(fs.readFile(sentinelPath, "utf-8").then(JSON.parse)).resolves.toEqual(
       newerSentinel,
     );
+  });
+
+  it("spawns via systemd-run transient service and waits for exit when supervisor is systemd", async () => {
+    const { startManagedServiceUpdateHandoff } =
+      await import("./update-managed-service-handoff.js");
+
+    const result = await startManagedServiceUpdateHandoff({
+      root: "/tmp/openclaw",
+      timeoutMs: 1_800_000,
+      restartDelayMs: 500,
+      parentPid: 12345,
+      execPath: "/usr/local/bin/node",
+      argv1: "/opt/openclaw/openclaw.mjs",
+      handoffId: "test-handoff-123",
+      env: {},
+      meta: { sessionKey: "agent:test:webchat:dm:user-123" },
+      supervisor: "systemd",
+    });
+
+    expect(result.status).toBe("started");
+    expect(result.pid).toBeUndefined();
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    const [bin, args, options] = spawnMock.mock.calls[0] as unknown as [
+      string,
+      string[],
+      { detached?: boolean; cwd?: string; stdio?: unknown },
+    ];
+    expect(bin).toBe("systemd-run");
+    expect(args).toEqual([
+      "--user",
+      "--unit",
+      "openclaw-update-test-handoff-123",
+      "--collect",
+      "--service-type=exec",
+      expect.stringMatching(/^--setenv=OPENCLAW_CONTROL_PLANE_UPDATE_SENTINEL_META=/u),
+      "--setenv=OPENCLAW_UPDATE_RUN_HANDOFF=1",
+      "--",
+      "/usr/local/bin/node",
+      expect.stringMatching(/handoff\.cjs$/u),
+      expect.stringMatching(/handoff\.json$/u),
+    ]);
+    expect(options.detached).toBeUndefined();
+    expect(options.stdio).toEqual(["ignore", "ignore", "pipe"]);
+    expect(options.cwd).toBe("/tmp/openclaw");
+    tempDirs.add(path.dirname(args[args.indexOf("--") + 2] ?? result.logPath));
+  });
+
+  it("spawns via plain detached node when supervisor is not systemd", async () => {
+    const { startManagedServiceUpdateHandoff } =
+      await import("./update-managed-service-handoff.js");
+
+    await startManagedServiceUpdateHandoff({
+      root: "/tmp/openclaw",
+      timeoutMs: 1_800_000,
+      parentPid: 12345,
+      execPath: "/usr/local/bin/node",
+      argv1: "/opt/openclaw/openclaw.mjs",
+      env: {},
+      meta: { sessionKey: "agent:test:webchat:dm:user-123" },
+      supervisor: "launchd",
+    });
+
+    const [bin] = spawnMock.mock.calls[0] as unknown as [string, string[]];
+    expect(bin).toBe("/usr/local/bin/node");
+
+    spawnMock.mockClear();
+    await startManagedServiceUpdateHandoff({
+      root: "/tmp/openclaw",
+      timeoutMs: 1_800_000,
+      parentPid: 12345,
+      execPath: "/usr/local/bin/node",
+      argv1: "/opt/openclaw/openclaw.mjs",
+      env: {},
+      meta: { sessionKey: "agent:test:webchat:dm:user-123" },
+      supervisor: null,
+    });
+
+    const [bin2] = spawnMock.mock.calls[0] as unknown as [string, string[]];
+    expect(bin2).toBe("/usr/local/bin/node");
+  });
+
+  it("throws when systemd-run fails to spawn (ENOENT)", async () => {
+    spawnMock.mockReturnValueOnce({
+      pid: undefined,
+      unref: vi.fn(),
+      kill: vi.fn(),
+      stderr: { on: vi.fn() },
+      on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+        if (event === "error") {
+          process.nextTick(() => cb(new Error("spawn systemd-run ENOENT")));
+        }
+      }),
+    });
+    const { startManagedServiceUpdateHandoff } =
+      await import("./update-managed-service-handoff.js");
+
+    await expect(
+      startManagedServiceUpdateHandoff({
+        root: "/tmp/openclaw",
+        timeoutMs: 1_800_000,
+        parentPid: 12345,
+        execPath: "/usr/local/bin/node",
+        argv1: "/opt/openclaw/openclaw.mjs",
+        env: {},
+        meta: { sessionKey: "agent:test:webchat:dm:user-123" },
+        supervisor: "systemd",
+      }),
+    ).rejects.toThrow(/systemd-run failed to start/u);
+  });
+
+  it("throws when systemd-run exits non-zero", async () => {
+    spawnMock.mockReturnValueOnce({
+      pid: 99999,
+      unref: vi.fn(),
+      kill: vi.fn(),
+      stderr: {
+        on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+          if (event === "data") {
+            process.nextTick(() => cb(Buffer.from("Failed to connect to bus")));
+          }
+        }),
+      },
+      on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+        if (event === "close") {
+          process.nextTick(() => cb(1, null));
+        }
+      }),
+    });
+    const { startManagedServiceUpdateHandoff } =
+      await import("./update-managed-service-handoff.js");
+
+    await expect(
+      startManagedServiceUpdateHandoff({
+        root: "/tmp/openclaw",
+        timeoutMs: 1_800_000,
+        parentPid: 12345,
+        execPath: "/usr/local/bin/node",
+        argv1: "/opt/openclaw/openclaw.mjs",
+        env: {},
+        meta: { sessionKey: "agent:test:webchat:dm:user-123" },
+        supervisor: "systemd",
+      }),
+    ).rejects.toThrow(/systemd-run exited 1: Failed to connect to bus/u);
   });
 
   it("sweeps stale handoff temp directories while keeping fresh handoff logs", async () => {
