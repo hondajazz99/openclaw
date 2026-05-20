@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { CORE_HEALTH_CHECKS } from "./doctor-core-checks.js";
-import type { HealthRepairContext } from "./health-checks.js";
+import { normalizeHealthCheckDetectionOutput, type HealthRepairContext } from "./health-checks.js";
 
 const browserMocks = vi.hoisted(() => ({
   detectLegacyClawdBrowserProfileResidue: vi.fn(),
@@ -45,12 +45,14 @@ describe("browser clawd profile residue health check", () => {
     const cfg: OpenClawConfig = { browser: { profiles: { openclaw: { color: "#FF4500" } } } };
     const check = requireBrowserResidueCheck();
 
-    const findings = await check.detect({
-      mode: "lint",
-      runtime: runtime(),
-      cfg,
-      configPath: "/tmp/openclaw-home/openclaw.json",
-    });
+    const findings = normalizeHealthCheckDetectionOutput(
+      await check.detect({
+        mode: "lint",
+        runtime: runtime(),
+        cfg,
+        configPath: "/tmp/openclaw-home/openclaw.json",
+      }),
+    ).findings;
 
     expect(browserMocks.detectLegacyClawdBrowserProfileResidue).toHaveBeenCalledWith(cfg, {
       configDir: "/tmp/openclaw-home",
@@ -65,8 +67,11 @@ describe("browser clawd profile residue health check", () => {
     ]);
   });
 
-  it("archives legacy clawd profile residue through structured repair", async () => {
-    browserMocks.detectLegacyClawdBrowserProfileResidue.mockResolvedValue(residue);
+  it("archives legacy clawd profile residue through structured repair and clears detection", async () => {
+    browserMocks.detectLegacyClawdBrowserProfileResidue
+      .mockResolvedValueOnce(residue)
+      .mockResolvedValueOnce(residue)
+      .mockResolvedValueOnce(undefined);
     browserMocks.maybeArchiveLegacyClawdBrowserProfileResidue.mockResolvedValueOnce({
       changes: ["Archived legacy clawd managed browser profile residue."],
       warnings: [],
@@ -80,7 +85,11 @@ describe("browser clawd profile residue health check", () => {
       configPath: "/tmp/openclaw-home/openclaw.json",
     };
 
-    const result = await check.repair?.(ctx, []);
+    const findings = normalizeHealthCheckDetectionOutput(await check.detect(ctx)).findings;
+    const result = await check.repair?.(ctx, findings);
+    const remaining = normalizeHealthCheckDetectionOutput(
+      await check.detect(ctx, { findings }),
+    ).findings;
 
     expect(browserMocks.maybeArchiveLegacyClawdBrowserProfileResidue).toHaveBeenCalledWith(cfg, {
       configDir: "/tmp/openclaw-home",
@@ -96,6 +105,7 @@ describe("browser clawd profile residue health check", () => {
         },
       ],
     });
+    expect(remaining).toEqual([]);
   });
 
   it("supports dry-run repair without archiving the profile", async () => {
@@ -115,6 +125,7 @@ describe("browser clawd profile residue health check", () => {
 
     expect(browserMocks.maybeArchiveLegacyClawdBrowserProfileResidue).not.toHaveBeenCalled();
     expect(result?.changes.join("\n")).toContain("Would archive legacy clawd");
+    expect(result?.diffs ?? []).toEqual([]);
     expect(result?.effects).toEqual([
       expect.objectContaining({
         action: "would-archive-legacy-browser-profile-residue",
