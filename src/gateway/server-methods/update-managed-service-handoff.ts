@@ -330,14 +330,15 @@ export async function startManagedServiceUpdateHandoff(params: {
     // Transient service unit (no --scope): systemd-run blocks until the
     // unit is active, so exit 0 confirms the helper runs in its own
     // cgroup — safe from KillMode=control-group on gateway restart.
-    // Forward critical env vars into the transient service via --setenv.
+    // Forward the full environment into the transient service via --setenv.
     // The `env` option on spawn() only affects the systemd-run client, not
     // the service manager environment where the transient unit actually runs.
+    // Without forwarding, the helper loses PATH, HOME, OPENCLAW_HOME, proxy
+    // settings, etc. and can fail to locate or restart the gateway.
     const setenvArgs: string[] = [];
-    const forwardEnvKeys = [CONTROL_PLANE_UPDATE_SENTINEL_META_ENV, "OPENCLAW_UPDATE_RUN_HANDOFF"];
-    for (const key of forwardEnvKeys) {
-      if (env[key] != null) {
-        setenvArgs.push(`--setenv=${key}=${env[key]}`);
+    for (const [key, value] of Object.entries(env)) {
+      if (value != null) {
+        setenvArgs.push(`--setenv=${key}=${value}`);
       }
     }
 
