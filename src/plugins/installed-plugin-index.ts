@@ -21,6 +21,19 @@ import {
   type RefreshInstalledPluginIndexParams,
 } from "./installed-plugin-index-types.js";
 
+const cached: {
+  policyHash: string | null;
+  env: NodeJS.ProcessEnv;
+  workspaceDir: string | undefined;
+  stateDir: string | undefined;
+  pluginIndexFilePath: string | undefined;
+  value: InstalledPluginIndex;
+}[] = [];
+
+export function invalidateInstalledPluginIndexMemo(): void {
+  cached.length = 0;
+}
+
 export {
   INSTALLED_PLUGIN_INDEX_MIGRATION_VERSION,
   INSTALLED_PLUGIN_INDEX_VERSION,
@@ -82,12 +95,38 @@ function buildInstalledPluginIndex(
 export function loadInstalledPluginIndex(
   params: LoadInstalledPluginIndexParams = {},
 ): InstalledPluginIndex {
-  return buildInstalledPluginIndex(params);
+  if (params.installRecords || params.candidates || params.diagnostics || params.now) {
+    return buildInstalledPluginIndex(params);
+  }
+  const env = params.env ?? process.env;
+  const policyHash = params.config ? resolveInstalledPluginIndexPolicyHash(params.config) : null;
+  for (const entry of cached) {
+    if (
+      entry.env === env &&
+      entry.policyHash === policyHash &&
+      entry.workspaceDir === params.workspaceDir &&
+      entry.stateDir === params.stateDir &&
+      entry.pluginIndexFilePath === params.pluginIndexFilePath
+    ) {
+      return entry.value;
+    }
+  }
+  const value = buildInstalledPluginIndex(params);
+  cached.push({
+    policyHash,
+    env,
+    workspaceDir: params.workspaceDir,
+    stateDir: params.stateDir,
+    pluginIndexFilePath: params.pluginIndexFilePath,
+    value,
+  });
+  return value;
 }
 
 export function refreshInstalledPluginIndex(
   params: RefreshInstalledPluginIndexParams,
 ): InstalledPluginIndex {
+  invalidateInstalledPluginIndexMemo();
   return buildInstalledPluginIndex({ ...params, refreshReason: params.reason });
 }
 
