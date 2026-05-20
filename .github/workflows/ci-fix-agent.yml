@@ -221,9 +221,12 @@ jobs:
           fi
 
       # --- Codex auto-fix (same-repo PRs only) ---
+      # Security model: only same-repo PRs (is_fork != true), cadence-limited,
+      # Codex runs in sandbox. Node setup uses pinned external actions (not local
+      # composite action) to avoid executing untrusted code from the PR branch.
 
       - name: Checkout PR branch
-        if: >
+        if: > # zizmor: ignore[dangerous-triggers] same-repo gate + pinned actions only; no local composite action from PR branch
           steps.pr.outputs.skip != 'true' &&
           steps.gate.outputs.run_agent == 'true' &&
           steps.checks.outputs.has_failures == 'true' &&
@@ -234,15 +237,34 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Node environment
+      - name: Setup Node.js
         if: >
           steps.pr.outputs.skip != 'true' &&
           steps.gate.outputs.run_agent == 'true' &&
           steps.checks.outputs.has_failures == 'true' &&
           steps.pr.outputs.is_fork != 'true'
-        uses: ./.github/actions/setup-node-env
+        uses: actions/setup-node@v6
         with:
-          install-bun: "false"
+          node-version: "24.x"
+
+      - name: Setup pnpm
+        if: >
+          steps.pr.outputs.skip != 'true' &&
+          steps.gate.outputs.run_agent == 'true' &&
+          steps.checks.outputs.has_failures == 'true' &&
+          steps.pr.outputs.is_fork != 'true'
+        run: |
+          corepack enable
+          pnpm --version
+
+      - name: Install dependencies
+        if: >
+          steps.pr.outputs.skip != 'true' &&
+          steps.gate.outputs.run_agent == 'true' &&
+          steps.checks.outputs.has_failures == 'true' &&
+          steps.pr.outputs.is_fork != 'true'
+        run: pnpm install --frozen-lockfile
+        continue-on-error: true
 
       - name: Ensure CI fix agent key exists
         if: >
@@ -295,32 +317,6 @@ jobs:
           fi
 
           echo "has_changes=true" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Node 24 path
-        if: >
-          steps.pr.outputs.skip != 'true' &&
-          steps.gate.outputs.run_agent == 'true' &&
-          steps.checks.outputs.has_failures == 'true' &&
-          steps.pr.outputs.is_fork != 'true' &&
-          steps.patch.outputs.has_changes == 'true'
-        run:
-          | # zizmor: ignore[github-env] NODE_BIN is set by the trusted local setup-node-env action in this same job
-          set -euo pipefail
-          export PATH="${NODE_BIN}:${PATH}"
-          echo "${NODE_BIN}" >> "$GITHUB_PATH"
-          node -v
-          corepack enable
-          pnpm -v
-
-      - name: Verify fix with frozen lockfile
-        if: >
-          steps.pr.outputs.skip != 'true' &&
-          steps.gate.outputs.run_agent == 'true' &&
-          steps.checks.outputs.has_failures == 'true' &&
-          steps.pr.outputs.is_fork != 'true' &&
-          steps.patch.outputs.has_changes == 'true'
-        run: pnpm install --frozen-lockfile
-        continue-on-error: true
 
       - name: Commit and push fix
         if: >
