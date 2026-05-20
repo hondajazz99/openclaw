@@ -57,6 +57,61 @@ describe("runDoctorHealthRepairs", () => {
     expect(scopes).toMatchObject([{ paths: ["gateway.mode"] }]);
   });
 
+  it("validates effect-only repairs after non-dry-run mutation", async () => {
+    const scopes: unknown[] = [];
+    let cleaned = false;
+    const checks: HealthCheck[] = [
+      {
+        id: "test/effect-only",
+        kind: "core",
+        description: "effect only",
+        async detect(_ctx, scope) {
+          if (scope !== undefined) {
+            scopes.push(scope);
+          }
+          return cleaned
+            ? []
+            : [
+                {
+                  checkId: "test/effect-only",
+                  severity: "warning",
+                  message: "stale service remains",
+                  path: "openclaw-gateway-old.service",
+                },
+              ];
+        },
+        async repair() {
+          cleaned = true;
+          return {
+            changes: [],
+            effects: [
+              {
+                kind: "service",
+                action: "remove-legacy-gateway-service",
+                target: "openclaw-gateway-old.service",
+                dryRunSafe: false,
+              },
+            ],
+          };
+        },
+      },
+    ];
+
+    const result = await runDoctorHealthRepairs(ctx({}), { checks });
+
+    expect(result.effects).toMatchObject([
+      {
+        kind: "service",
+        action: "remove-legacy-gateway-service",
+        target: "openclaw-gateway-old.service",
+      },
+    ]);
+    expect(result.checksRepaired).toBe(1);
+    expect(result.checksValidated).toBe(1);
+    expect(result.remainingFindings).toEqual([]);
+    expect(scopes).toMatchObject([{ paths: ["openclaw-gateway-old.service"] }]);
+  });
+
   it("leaves non-repairable checks for legacy doctor behavior", async () => {
     const checks: HealthCheck[] = [
       {
@@ -219,5 +274,209 @@ describe("runDoctorHealthRepairs", () => {
     expect(result.checksValidated).toBe(0);
     expect(detectCalls).toBe(1);
     expect(repairContexts[0]).toMatchObject({ dryRun: true, diff: true });
+  });
+
+  it("passes diff false and true through the repair API", async () => {
+    const repairContexts: HealthRepairContext[] = [];
+    const checks: HealthCheck[] = [
+      {
+        id: "test/diff-preview",
+        kind: "core",
+        description: "diff preview",
+        async detect() {
+          return [
+            {
+              checkId: "test/diff-preview",
+              severity: "warning",
+              message: "config needs repair",
+              path: "gateway.mode",
+            },
+          ];
+        },
+        async repair(ctx) {
+          repairContexts.push(ctx);
+          return {
+            changes: ["Would set gateway.mode to local."],
+            diffs:
+              ctx.diff === true
+                ? [
+                    {
+                      kind: "config",
+                      path: "gateway.mode",
+                      before: undefined,
+                      after: "local",
+                    },
+                  ]
+                : [],
+          };
+        },
+      },
+    ];
+
+    const withoutDiff = await runDoctorHealthRepairs(ctx({}), {
+      checks,
+      dryRun: true,
+      diff: false,
+    });
+    const withDiff = await runDoctorHealthRepairs(ctx({}), {
+      checks,
+      dryRun: true,
+      diff: true,
+    });
+
+    expect(repairContexts[0]).toMatchObject({ dryRun: true, diff: false });
+    expect(withoutDiff.diffs).toEqual([]);
+    expect(repairContexts[1]).toMatchObject({ dryRun: true, diff: true });
+    expect(withDiff.diffs).toMatchObject([{ kind: "config", path: "gateway.mode" }]);
+  });
+
+  it("returns detection and repair presentation notes separately", async () => {
+    const checks: HealthCheck[] = [
+      {
+        id: "test/first",
+        kind: "core",
+        description: "first",
+        async detect() {
+          return {
+            findings: [
+              {
+                checkId: "test/first",
+                severity: "warning",
+                message: "first needs repair",
+              },
+            ],
+            notes: [{ message: "First detect note.", title: "First detect" }],
+          };
+        },
+        async repair() {
+          return {
+            changes: [],
+            notes: [{ message: "First repair note.", title: "First repair" }],
+          };
+        },
+      },
+      {
+        id: "test/second",
+        kind: "core",
+        description: "second",
+        async detect() {
+          return {
+            findings: [
+              {
+                checkId: "test/second",
+                severity: "warning",
+                message: "second needs repair",
+              },
+            ],
+            notes: [{ message: "Second detect note.", title: "Second detect" }],
+          };
+        },
+        async repair() {
+          return {
+            changes: [],
+            notes: [{ message: "Second repair note.", title: "Second repair" }],
+          };
+        },
+      },
+    ];
+
+    const result = await runDoctorHealthRepairs(ctx({}), { checks });
+
+    expect(result.detectionNotes).toEqual([
+      { message: "First detect note.", title: "First detect" },
+      { message: "Second detect note.", title: "Second detect" },
+    ]);
+    expect(result.repairNotes).toEqual([
+      { message: "First repair note.", title: "First repair" },
+      { message: "Second repair note.", title: "Second repair" },
+    ]);
+  });
+
+  it("passes the doctor-owned repair note sink into repair implementations", async () => {
+    const emitted: unknown[] = [];
+    const checks: HealthCheck[] = [
+      {
+        id: "test/repair-note-sink",
+        kind: "core",
+        description: "repair note sink",
+        async detect() {
+          return [
+            {
+              checkId: "test/repair-note-sink",
+              severity: "warning",
+              message: "needs repair",
+            },
+          ];
+        },
+        async repair(ctx) {
+          await ctx.doctor?.repairNote?.({
+            message: "About to run timed repair step.",
+            title: "Timed repair",
+          });
+          return {
+            changes: ["Ran timed repair step."],
+          };
+        },
+      },
+    ];
+
+    await runDoctorHealthRepairs(
+      {
+        ...ctx({}),
+        doctor: {
+          repairNote: async (note) => {
+            emitted.push(note);
+          },
+        },
+      },
+      { checks },
+    );
+
+    expect(emitted).toEqual([
+      { message: "About to run timed repair step.", title: "Timed repair" },
+    ]);
+  });
+
+  it("does not replay immediately emitted repair notes as deferred notes", async () => {
+    const checks: HealthCheck[] = [
+      {
+        id: "test/immediate-repair-note",
+        kind: "core",
+        description: "immediate repair note",
+        async detect() {
+          return [
+            {
+              checkId: "test/immediate-repair-note",
+              severity: "warning",
+              message: "needs repair",
+            },
+          ];
+        },
+        async repair(ctx) {
+          await ctx.doctor?.repairNote?.({
+            message: "Immediate repair note.",
+            title: "Immediate repair",
+          });
+          return {
+            changes: [],
+            notes: [{ message: "Deferred repair note.", title: "Deferred repair" }],
+          };
+        },
+      },
+    ];
+
+    const result = await runDoctorHealthRepairs(
+      {
+        ...ctx({}),
+        doctor: {
+          repairNote: async () => {},
+        },
+      },
+      { checks },
+    );
+
+    expect(result.repairNotes).toEqual([
+      { message: "Deferred repair note.", title: "Deferred repair" },
+    ]);
   });
 });
