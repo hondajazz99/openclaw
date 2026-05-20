@@ -10,15 +10,33 @@ import {
   collectPolicyEvidence,
   createPolicyAttestation,
   policyDocumentHash,
+  type PolicyAuthProfileEvidence,
   type PolicyEvidence,
 } from "../policy-state.js";
 
 const CHECK_IDS = {
   policyAttestationMismatch: "policy/attestation-hash-mismatch",
   policyDeniedChannelProvider: "policy/channels-denied-provider",
+  policyDeniedChannelRuntime: "policy/channels-denied-provider-running",
   policyHashMismatch: "policy/policy-hash-mismatch",
   policyInvalidFile: "policy/policy-jsonc-invalid",
   policyMissingFile: "policy/policy-jsonc-missing",
+  policyDeniedMcpServer: "policy/mcp-denied-server",
+  policyUnapprovedMcpServer: "policy/mcp-unapproved-server",
+  policyDeniedModelProvider: "policy/models-denied-provider",
+  policyUnapprovedModelProvider: "policy/models-unapproved-provider",
+  policyPrivateNetworkAccess: "policy/network-private-access-enabled",
+  policySecretsInlineValue: "policy/secrets-inline-value",
+  policySecretsUnmanagedProvider: "policy/secrets-unmanaged-provider",
+  policySecretsDeniedProviderSource: "policy/secrets-denied-provider-source",
+  policySecretsInsecureProvider: "policy/secrets-insecure-provider",
+  policyAuthProfileInvalidMetadata: "policy/auth-profile-invalid-metadata",
+  policyAuthProfileUnapprovedMode: "policy/auth-profile-unapproved-mode",
+  policyMissingToolOwner: "policy/tools-missing-owner",
+  policyMissingToolRisk: "policy/tools-missing-risk-level",
+  policyMissingToolSensitivity: "policy/tools-missing-sensitivity-token",
+  policyUnknownToolRisk: "policy/tools-unknown-risk-level",
+  policyUnknownToolSensitivity: "policy/tools-unknown-sensitivity-token",
 } as const;
 
 export const POLICY_CHECK_IDS = [
@@ -27,7 +45,29 @@ export const POLICY_CHECK_IDS = [
   CHECK_IDS.policyHashMismatch,
   CHECK_IDS.policyAttestationMismatch,
   CHECK_IDS.policyDeniedChannelProvider,
+  CHECK_IDS.policyDeniedChannelRuntime,
+  CHECK_IDS.policyDeniedMcpServer,
+  CHECK_IDS.policyUnapprovedMcpServer,
+  CHECK_IDS.policyDeniedModelProvider,
+  CHECK_IDS.policyUnapprovedModelProvider,
+  CHECK_IDS.policyPrivateNetworkAccess,
+  CHECK_IDS.policySecretsInlineValue,
+  CHECK_IDS.policySecretsUnmanagedProvider,
+  CHECK_IDS.policySecretsDeniedProviderSource,
+  CHECK_IDS.policySecretsInsecureProvider,
+  CHECK_IDS.policyAuthProfileInvalidMetadata,
+  CHECK_IDS.policyAuthProfileUnapprovedMode,
+  CHECK_IDS.policyMissingToolRisk,
+  CHECK_IDS.policyUnknownToolRisk,
+  CHECK_IDS.policyMissingToolSensitivity,
+  CHECK_IDS.policyMissingToolOwner,
+  CHECK_IDS.policyUnknownToolSensitivity,
 ] as const;
+
+const KNOWN_RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
+const KNOWN_SENSITIVITY_LEVELS = ["public", "internal", "confidential", "restricted"] as const;
+const SUPPORTED_TOOL_METADATA = ["risk", "sensitivity", "owner"] as const;
+const SUPPORTED_AUTH_PROFILE_METADATA = ["provider", "mode"] as const;
 
 let registered = false;
 const policyEvaluationCache = new WeakMap<HealthCheckContext, Promise<PolicyEvaluation>>();
@@ -58,6 +98,23 @@ export function registerPolicyDoctorChecks(host?: PolicyDoctorRegistrationHost):
   registerHealthCheck(policyHashMismatchCheck);
   registerHealthCheck(policyAttestationMismatchCheck);
   registerHealthCheck(policyChannelsDeniedProviderCheck);
+  registerHealthCheck(policyChannelsDeniedRuntimeCheck);
+  registerHealthCheck(policyMcpDeniedServerCheck);
+  registerHealthCheck(policyMcpUnapprovedServerCheck);
+  registerHealthCheck(policyModelsDeniedProviderCheck);
+  registerHealthCheck(policyModelsUnapprovedProviderCheck);
+  registerHealthCheck(policyNetworkPrivateAccessCheck);
+  registerHealthCheck(policySecretsInlineValueCheck);
+  registerHealthCheck(policySecretsUnmanagedProviderCheck);
+  registerHealthCheck(policySecretsDeniedProviderSourceCheck);
+  registerHealthCheck(policySecretsInsecureProviderCheck);
+  registerHealthCheck(policyAuthProfileInvalidMetadataCheck);
+  registerHealthCheck(policyAuthProfileUnapprovedModeCheck);
+  registerHealthCheck(policyToolsMissingRiskCheck);
+  registerHealthCheck(policyToolsUnknownRiskCheck);
+  registerHealthCheck(policyToolsMissingSensitivityCheck);
+  registerHealthCheck(policyToolsMissingOwnerCheck);
+  registerHealthCheck(policyToolsUnknownSensitivityCheck);
   registered = true;
 }
 
@@ -78,7 +135,7 @@ export function evaluatePolicy(ctx: HealthCheckContext): Promise<PolicyEvaluatio
 const policyMissingFileCheck: HealthCheck = {
   id: CHECK_IDS.policyMissingFile,
   kind: "plugin",
-  description: "The enabled policy extension has a policy file to verify.",
+  description: "The enabled Policy plugin has a policy file to verify.",
   source: "policy",
   async detect(ctx) {
     return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyMissingFile);
@@ -150,10 +207,186 @@ const policyChannelsDeniedProviderCheck: HealthCheck = {
   },
 };
 
+const policyChannelsDeniedRuntimeCheck: HealthCheck = {
+  id: CHECK_IDS.policyDeniedChannelRuntime,
+  kind: "plugin",
+  description: "Running channel accounts satisfy policy deny rules.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyDeniedChannelRuntime);
+  },
+};
+
+const policyMcpDeniedServerCheck: HealthCheck = {
+  id: CHECK_IDS.policyDeniedMcpServer,
+  kind: "plugin",
+  description: "Configured MCP servers do not match policy deny rules.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyDeniedMcpServer);
+  },
+};
+
+const policyMcpUnapprovedServerCheck: HealthCheck = {
+  id: CHECK_IDS.policyUnapprovedMcpServer,
+  kind: "plugin",
+  description: "Configured MCP servers do not match policy allow rules.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyUnapprovedMcpServer);
+  },
+};
+
+const policyModelsDeniedProviderCheck: HealthCheck = {
+  id: CHECK_IDS.policyDeniedModelProvider,
+  kind: "plugin",
+  description: "Configured model providers do not match policy deny rules.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyDeniedModelProvider);
+  },
+};
+
+const policyModelsUnapprovedProviderCheck: HealthCheck = {
+  id: CHECK_IDS.policyUnapprovedModelProvider,
+  kind: "plugin",
+  description: "Configured model providers do not match policy allow rules.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyUnapprovedModelProvider);
+  },
+};
+
+const policyNetworkPrivateAccessCheck: HealthCheck = {
+  id: CHECK_IDS.policyPrivateNetworkAccess,
+  kind: "plugin",
+  description: "Network SSRF policy settings match private-network requirements.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyPrivateNetworkAccess);
+  },
+};
+
+const policySecretsInlineValueCheck: HealthCheck = {
+  id: CHECK_IDS.policySecretsInlineValue,
+  kind: "plugin",
+  description: "Secret inputs use managed references when policy disallows inline values.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policySecretsInlineValue);
+  },
+};
+
+const policySecretsUnmanagedProviderCheck: HealthCheck = {
+  id: CHECK_IDS.policySecretsUnmanagedProvider,
+  kind: "plugin",
+  description:
+    "Secret references use configured secret providers when policy requires managed providers.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policySecretsUnmanagedProvider);
+  },
+};
+
+const policySecretsDeniedProviderSourceCheck: HealthCheck = {
+  id: CHECK_IDS.policySecretsDeniedProviderSource,
+  kind: "plugin",
+  description: "Secret providers and references do not use sources denied by policy.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policySecretsDeniedProviderSource);
+  },
+};
+
+const policySecretsInsecureProviderCheck: HealthCheck = {
+  id: CHECK_IDS.policySecretsInsecureProvider,
+  kind: "plugin",
+  description:
+    "Configured secret providers do not opt into insecure posture unless policy allows it.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policySecretsInsecureProvider);
+  },
+};
+
+const policyAuthProfileInvalidMetadataCheck: HealthCheck = {
+  id: CHECK_IDS.policyAuthProfileInvalidMetadata,
+  kind: "plugin",
+  description: "Auth profiles declare required provider and mode metadata.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyAuthProfileInvalidMetadata);
+  },
+};
+
+const policyAuthProfileUnapprovedModeCheck: HealthCheck = {
+  id: CHECK_IDS.policyAuthProfileUnapprovedMode,
+  kind: "plugin",
+  description: "Auth profile modes stay within the policy allowlist.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyAuthProfileUnapprovedMode);
+  },
+};
+
+const policyToolsMissingRiskCheck: HealthCheck = {
+  id: CHECK_IDS.policyMissingToolRisk,
+  kind: "plugin",
+  description: "TOOLS.md policy entries declare explicit risk levels.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyMissingToolRisk);
+  },
+};
+
+const policyToolsUnknownRiskCheck: HealthCheck = {
+  id: CHECK_IDS.policyUnknownToolRisk,
+  kind: "plugin",
+  description: "TOOLS.md policy entries use known risk levels.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyUnknownToolRisk);
+  },
+};
+
+const policyToolsMissingSensitivityCheck: HealthCheck = {
+  id: CHECK_IDS.policyMissingToolSensitivity,
+  kind: "plugin",
+  description: "TOOLS.md policy entries declare default artifact sensitivity.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyMissingToolSensitivity);
+  },
+};
+
+const policyToolsUnknownSensitivityCheck: HealthCheck = {
+  id: CHECK_IDS.policyUnknownToolSensitivity,
+  kind: "plugin",
+  description: "TOOLS.md policy entries use known sensitivity levels.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyUnknownToolSensitivity);
+  },
+};
+
+const policyToolsMissingOwnerCheck: HealthCheck = {
+  id: CHECK_IDS.policyMissingToolOwner,
+  kind: "plugin",
+  description: "TOOLS.md policy entries declare an accountable owner.",
+  source: "policy",
+  async detect(ctx) {
+    return findingsForCheck(await evaluatePolicy(ctx), CHECK_IDS.policyMissingToolOwner);
+  },
+};
+
 async function evaluatePolicyUncached(ctx: HealthCheckContext): Promise<PolicyEvaluation> {
   const settings = policySettings(ctx);
   const policyPath = policyDisplayName(ctx);
-  const evidence = collectPolicyEvidence(ctx.cfg as Record<string, unknown>);
+  const toolsFile = await readWorkspaceFile(ctx, "TOOLS.md");
+  const evidence = collectPolicyEvidence(ctx.cfg as Record<string, unknown>, {
+    ...(toolsFile === null ? {} : { toolsRaw: toolsFile.raw }),
+    ...policyRuntimeEvidenceOptions(ctx),
+  });
   const findings: HealthFinding[] = [];
 
   if (!policyChecksEnabled(ctx, settings)) {
@@ -171,7 +404,7 @@ async function evaluatePolicyUncached(ctx: HealthCheckContext): Promise<PolicyEv
     findings.push({
       checkId: CHECK_IDS.policyMissingFile,
       severity: "warning",
-      message: `${policyPath} is missing for the enabled policy extension.`,
+      message: `${policyPath} is missing for the enabled Policy plugin.`,
       source: "policy",
       path: policyPath,
       fixHint: `Restore ${policyPath} or add the policy artifact for this workspace.`,
@@ -225,12 +458,38 @@ async function evaluatePolicyUncached(ctx: HealthCheckContext): Promise<PolicyEv
     };
   }
 
-  const policyFindings = channelFindings(
+  const metadataRequirementFindings = toolMetadataRequirementFindings(policy, policyFile.ocDocName);
+  const authMetadataRequirementFindings = authProfileMetadataRequirementFindings(
     policy,
-    policyFile.displayName,
     policyFile.ocDocName,
-    evidence,
   );
+  const policyFindings: HealthFinding[] = [
+    ...channelFindings(
+      policy,
+      policyFile.displayName,
+      policyFile.ocDocName,
+      evidence,
+    ),
+    ...channelRuntimeFindings(policy, policyFile.ocDocName, evidence),
+    ...mcpServerFindings(policy, policyFile.ocDocName, evidence),
+    ...modelProviderFindings(policy, policyFile.ocDocName, evidence),
+    ...networkFindings(policy, policyFile.ocDocName, evidence),
+    ...secretAuthProvenanceFindings(policy, policyFile.ocDocName, evidence),
+    ...authMetadataRequirementFindings,
+    ...metadataRequirementFindings,
+  ];
+  const requiredMetadata =
+    metadataRequirementFindings.length === 0 ? requiredToolMetadata(policy) : new Set<string>();
+  if (requiredMetadata.has("risk")) {
+    policyFindings.push(...toolRiskFindings(policyFile.ocDocName, evidence));
+    policyFindings.push(...toolUnknownRiskFindings(policyFile.ocDocName, evidence));
+  }
+  if (requiredMetadata.has("sensitivity")) {
+    policyFindings.push(...toolSensitivityFindings(policyFile.ocDocName, evidence));
+  }
+  if (requiredMetadata.has("owner")) {
+    policyFindings.push(...toolOwnerFindings(policyFile.ocDocName, evidence));
+  }
   const attestationFindings = policyAttestationFindings(
     policyFile.displayName,
     policyHash,
@@ -254,6 +513,17 @@ async function evaluatePolicyUncached(ctx: HealthCheckContext): Promise<PolicyEv
     findings,
     attestedFindings: policyFindings,
   };
+}
+
+function policyRuntimeEvidenceOptions(ctx: HealthCheckContext): {
+  readonly channelRuntime?: unknown;
+} {
+  const runtimeEvidence = ctx.runtimeEvidence;
+  if (!isRecord(runtimeEvidence)) {
+    return {};
+  }
+  const channelRuntime = runtimeEvidence.channels ?? runtimeEvidence.channelRuntime;
+  return channelRuntime === undefined ? {} : { channelRuntime };
 }
 
 function policyParseFinding(
@@ -323,6 +593,40 @@ function channelFindings(
   });
 }
 
+function channelRuntimeFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  const denyRules = readChannelDenyRules(policy, policyDocName);
+  if (denyRules.length === 0 || evidence.channelRuntime.length === 0) {
+    return [];
+  }
+  return evidence.channelRuntime.flatMap((channel): HealthFinding[] => {
+    if (!channel.running) {
+      return [];
+    }
+    const rule = denyRules.find((candidate) => candidate.when?.provider === channel.id);
+    if (rule === undefined) {
+      return [];
+    }
+    return [
+      {
+        checkId: CHECK_IDS.policyDeniedChannelRuntime,
+        severity: "error",
+        message: `Channel '${channel.id}' account '${channel.accountId}' is denied by policy but is still running.`,
+        source: "policy",
+        path: "gateway runtime",
+        target: channel.source,
+        requirement: rule.requirement,
+        fixHint:
+          rule.reason ??
+          "Stop this running channel account, restart or refresh the gateway, and rerun policy check.",
+      },
+    ];
+  });
+}
+
 function policyAttestationFindings(
   policyPath: string,
   policyHash: string,
@@ -375,6 +679,99 @@ function toAttestedFinding(finding: HealthFinding): Record<string, unknown> {
   };
 }
 
+function toolMetadataRequirementFindings(
+  policy: unknown,
+  policyDocName: string,
+): readonly HealthFinding[] {
+  if (!isRecord(policy) || !isRecord(policy.tools) || policy.tools.requireMetadata === undefined) {
+    return [];
+  }
+  if (!Array.isArray(policy.tools.requireMetadata)) {
+    return [
+      {
+        checkId: CHECK_IDS.policyInvalidFile,
+        severity: "error",
+        message: "policy.jsonc tools.requireMetadata must be an array of metadata keys.",
+        source: "policy",
+        path: "policy.jsonc",
+        target: `oc://${policyDocName}/tools/requireMetadata`,
+        fixHint: `Use supported metadata keys: ${SUPPORTED_TOOL_METADATA.join(", ")}.`,
+      },
+    ];
+  }
+  const invalidIndex = policy.tools.requireMetadata.findIndex(
+    (entry) =>
+      typeof entry !== "string" ||
+      (entry.trim() !== "" &&
+        !SUPPORTED_TOOL_METADATA.includes(
+          entry.trim().toLowerCase() as (typeof SUPPORTED_TOOL_METADATA)[number],
+        )),
+  );
+  if (invalidIndex < 0) {
+    return [];
+  }
+  return [
+    {
+      checkId: CHECK_IDS.policyInvalidFile,
+      severity: "error",
+      message: `policy.jsonc tools.requireMetadata[${invalidIndex}] must be a supported metadata key.`,
+      source: "policy",
+      path: "policy.jsonc",
+      target: `oc://${policyDocName}/tools/requireMetadata/#${invalidIndex}`,
+      fixHint: `Use supported metadata keys: ${SUPPORTED_TOOL_METADATA.join(", ")}.`,
+    },
+  ];
+}
+
+function authProfileMetadataRequirementFindings(
+  policy: unknown,
+  policyDocName: string,
+): readonly HealthFinding[] {
+  if (
+    !isRecord(policy) ||
+    !isRecord(policy.auth) ||
+    !isRecord(policy.auth.profiles) ||
+    policy.auth.profiles.requireMetadata === undefined
+  ) {
+    return [];
+  }
+  if (!Array.isArray(policy.auth.profiles.requireMetadata)) {
+    return [
+      {
+        checkId: CHECK_IDS.policyInvalidFile,
+        severity: "error",
+        message: "policy.jsonc auth.profiles.requireMetadata must be an array of metadata keys.",
+        source: "policy",
+        path: "policy.jsonc",
+        target: `oc://${policyDocName}/auth/profiles/requireMetadata`,
+        fixHint: `Use supported metadata keys: ${SUPPORTED_AUTH_PROFILE_METADATA.join(", ")}.`,
+      },
+    ];
+  }
+  const invalidIndex = policy.auth.profiles.requireMetadata.findIndex(
+    (entry) =>
+      typeof entry !== "string" ||
+      (entry.trim() !== "" &&
+        !SUPPORTED_AUTH_PROFILE_METADATA.includes(
+          entry.trim().toLowerCase() as (typeof SUPPORTED_AUTH_PROFILE_METADATA)[number],
+        )),
+  );
+  if (invalidIndex < 0) {
+    return [];
+  }
+  return [
+    {
+      checkId: CHECK_IDS.policyInvalidFile,
+      severity: "error",
+      message: `policy.jsonc auth.profiles.requireMetadata[${invalidIndex}] must be a supported metadata key.`,
+      source: "policy",
+      path: "policy.jsonc",
+      target: `oc://${policyDocName}/auth/profiles/requireMetadata/#${invalidIndex}`,
+      fixHint: `Use supported metadata keys: ${SUPPORTED_AUTH_PROFILE_METADATA.join(", ")}.`,
+    },
+  ];
+}
+
 function invalidChannelDenyRuleFindings(
   policy: unknown,
   policyPath: string,
@@ -413,6 +810,471 @@ function invalidChannelDenyRuleFindings(
   ];
 }
 
+function mcpServerFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  const denied = new Set(readStringList(policy, ["mcp", "servers", "deny"]));
+  const allowed = readStringList(policy, ["mcp", "servers", "allow"]);
+  const allowedSet = new Set(allowed);
+  const findings: HealthFinding[] = [];
+
+  for (const server of evidence.mcpServers) {
+    if (denied.has(server.id)) {
+      findings.push({
+        checkId: CHECK_IDS.policyDeniedMcpServer,
+        severity: "error",
+        message: `MCP server '${server.id}' is denied by policy.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: server.source,
+        target: server.source,
+        requirement: `oc://${policyDocName}/mcp/servers/deny`,
+        fixHint: "Remove this configured MCP server or update the policy after review.",
+      });
+      continue;
+    }
+    if (allowedSet.size > 0 && !allowedSet.has(server.id)) {
+      findings.push({
+        checkId: CHECK_IDS.policyUnapprovedMcpServer,
+        severity: "error",
+        message: `MCP server '${server.id}' is not in the policy allowlist.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: server.source,
+        target: server.source,
+        requirement: `oc://${policyDocName}/mcp/servers/allow`,
+        fixHint: "Use an approved MCP server or update the policy after review.",
+      });
+    }
+  }
+
+  return findings;
+}
+
+function modelProviderFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  const denied = new Set(readStringList(policy, ["models", "providers", "deny"]));
+  const allowed = readStringList(policy, ["models", "providers", "allow"]);
+  const allowedSet = new Set(allowed);
+  const findings: HealthFinding[] = [];
+
+  for (const provider of evidence.modelProviders) {
+    findings.push(...modelProviderConformanceFindings(provider, denied, allowedSet, policyDocName));
+  }
+  for (const modelRef of evidence.modelRefs) {
+    findings.push(...modelRefConformanceFindings(modelRef, denied, allowedSet, policyDocName));
+  }
+
+  return findings;
+}
+
+function modelProviderConformanceFindings(
+  provider: PolicyEvidence["modelProviders"][number],
+  denied: ReadonlySet<string>,
+  allowed: ReadonlySet<string>,
+  policyDocName: string,
+): readonly HealthFinding[] {
+  const findings: HealthFinding[] = [];
+  if (denied.has(provider.id)) {
+    findings.push({
+      checkId: CHECK_IDS.policyDeniedModelProvider,
+      severity: "error",
+      message: `Model provider '${provider.id}' is denied by policy.`,
+      source: "policy",
+      path: "openclaw config",
+      ocPath: provider.source,
+      target: provider.source,
+      requirement: `oc://${policyDocName}/models/providers/deny`,
+      fixHint: "Remove this configured provider or update the policy after review.",
+    });
+  }
+  if (!denied.has(provider.id) && allowed.size > 0 && !allowed.has(provider.id)) {
+    findings.push({
+      checkId: CHECK_IDS.policyUnapprovedModelProvider,
+      severity: "error",
+      message: `Model provider '${provider.id}' is not in the policy allowlist.`,
+      source: "policy",
+      path: "openclaw config",
+      ocPath: provider.source,
+      target: provider.source,
+      requirement: `oc://${policyDocName}/models/providers/allow`,
+      fixHint: "Use an approved model provider or update the policy after review.",
+    });
+  }
+  return findings;
+}
+
+function modelRefConformanceFindings(
+  modelRef: PolicyEvidence["modelRefs"][number],
+  denied: ReadonlySet<string>,
+  allowed: ReadonlySet<string>,
+  policyDocName: string,
+): readonly HealthFinding[] {
+  const findings: HealthFinding[] = [];
+  if (denied.has(modelRef.provider)) {
+    findings.push({
+      checkId: CHECK_IDS.policyDeniedModelProvider,
+      severity: "error",
+      message: `Model ref '${modelRef.ref}' uses denied provider '${modelRef.provider}'.`,
+      source: "policy",
+      path: "openclaw config",
+      ocPath: modelRef.source,
+      target: modelRef.source,
+      requirement: `oc://${policyDocName}/models/providers/deny`,
+      fixHint: "Select an approved model provider or update the policy after review.",
+    });
+  }
+  if (!denied.has(modelRef.provider) && allowed.size > 0 && !allowed.has(modelRef.provider)) {
+    findings.push({
+      checkId: CHECK_IDS.policyUnapprovedModelProvider,
+      severity: "error",
+      message: `Model ref '${modelRef.ref}' uses unapproved provider '${modelRef.provider}'.`,
+      source: "policy",
+      path: "openclaw config",
+      ocPath: modelRef.source,
+      target: modelRef.source,
+      requirement: `oc://${policyDocName}/models/providers/allow`,
+      fixHint: "Select an approved model provider or update the policy after review.",
+    });
+  }
+  return findings;
+}
+
+function networkFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  const allowPrivateNetwork = readPolicyBoolean(policy, ["network", "privateNetwork", "allow"]);
+  if (allowPrivateNetwork !== false) {
+    return [];
+  }
+  return evidence.network
+    .filter((setting) => setting.value)
+    .map((setting): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policyPrivateNetworkAccess,
+        severity: "error",
+        message: `Network setting '${setting.id}' allows private-network access.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: setting.source,
+        target: setting.source,
+        requirement: `oc://${policyDocName}/network/privateNetwork/allow`,
+        fixHint: "Disable this private-network access setting or update policy after review.",
+      };
+    });
+}
+
+function secretAuthProvenanceFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  return [
+    ...secretInlineFindings(policy, policyDocName, evidence),
+    ...secretManagedProviderFindings(policy, policyDocName, evidence),
+    ...secretDeniedSourceFindings(policy, policyDocName, evidence),
+    ...secretInsecureProviderFindings(policy, policyDocName, evidence),
+    ...authProfileMetadataFindings(policy, policyDocName, evidence),
+    ...authProfileModeFindings(policy, policyDocName, evidence),
+  ];
+}
+
+function secretInlineFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  if (readPolicyBoolean(policy, ["secrets", "disallowInline"]) !== true) {
+    return [];
+  }
+  return evidence.secrets
+    .filter((secret) => secret.kind === "input" && secret.provenance === "inline")
+    .map((secret): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policySecretsInlineValue,
+        severity: "error",
+        message:
+          "A configured secret input uses an inline value where policy requires a SecretRef.",
+        source: "policy",
+        path: "openclaw config",
+        ocPath: secret.source,
+        target: secret.source,
+        requirement: `oc://${policyDocName}/secrets/disallowInline`,
+        fixHint: "Move the value into a managed secret provider and replace it with a SecretRef.",
+      };
+    });
+}
+
+function secretManagedProviderFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  if (readPolicyBoolean(policy, ["secrets", "requireManagedProviders"]) !== true) {
+    return [];
+  }
+  const providerIds = new Set(
+    evidence.secrets.filter((secret) => secret.kind === "provider").map((secret) => secret.id),
+  );
+  return evidence.secrets
+    .filter(
+      (secret) =>
+        secret.kind === "input" &&
+        secret.provenance === "secretRef" &&
+        (secret.refProvider === undefined || !providerIds.has(secret.refProvider)),
+    )
+    .map((secret): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policySecretsUnmanagedProvider,
+        severity: "error",
+        message: `SecretRef uses unmanaged provider '${secret.refProvider ?? "default"}'.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: secret.source,
+        target: secret.source,
+        requirement: `oc://${policyDocName}/secrets/requireManagedProviders`,
+        fixHint:
+          "Declare the referenced provider under secrets.providers or update policy after review.",
+      };
+    });
+}
+
+function secretDeniedSourceFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  const deniedSources = new Set(readStringList(policy, ["secrets", "denySources"]));
+  if (deniedSources.size === 0) {
+    return [];
+  }
+  return evidence.secrets
+    .filter((secret) => {
+      const source = secret.kind === "provider" ? secret.providerSource : secret.refSource;
+      return source !== undefined && deniedSources.has(source);
+    })
+    .map((secret): HealthFinding => {
+      const source = secret.kind === "provider" ? secret.providerSource : secret.refSource;
+      return {
+        checkId: CHECK_IDS.policySecretsDeniedProviderSource,
+        severity: "error",
+        message: `Secret ${secret.kind} '${secret.id}' uses denied source '${source}'.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: secret.source,
+        target: secret.source,
+        requirement: `oc://${policyDocName}/secrets/denySources`,
+        fixHint: "Move this secret to an approved source or update policy after review.",
+      };
+    });
+}
+
+function secretInsecureProviderFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  if (readPolicyBoolean(policy, ["secrets", "allowInsecureProviders"]) !== false) {
+    return [];
+  }
+  return evidence.secrets
+    .filter((secret) => secret.kind === "provider" && (secret.insecure?.length ?? 0) > 0)
+    .map((secret): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policySecretsInsecureProvider,
+        severity: "error",
+        message: `Secret provider '${secret.id}' enables insecure posture: ${(secret.insecure ?? []).join(", ")}.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: secret.source,
+        target: secret.source,
+        requirement: `oc://${policyDocName}/secrets/allowInsecureProviders`,
+        fixHint: "Remove insecure provider overrides or update policy after review.",
+      };
+    });
+}
+
+function authProfileMetadataFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  const requiredMetadata = requiredAuthProfileMetadata(policy);
+  if (requiredMetadata.size === 0) {
+    return [];
+  }
+  return evidence.authProfiles.flatMap((profile): HealthFinding[] => {
+    const missing = [...requiredMetadata].filter(
+      (metadata) => !authProfileHasMetadata(profile, metadata),
+    );
+    if (missing.length === 0) {
+      return [];
+    }
+    return [
+      {
+        checkId: CHECK_IDS.policyAuthProfileInvalidMetadata,
+        severity: "error",
+        message: `Auth profile '${profile.id}' is missing required metadata: ${missing.join(", ")}.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: profile.source,
+        target: profile.source,
+        requirement: `oc://${policyDocName}/auth/profiles/requireMetadata`,
+        fixHint: "Set auth.profiles.<id>.provider and a supported auth profile mode.",
+      },
+    ];
+  });
+}
+
+function authProfileModeFindings(
+  policy: unknown,
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  const allowedModes = new Set(readStringList(policy, ["auth", "profiles", "allowModes"]));
+  if (allowedModes.size === 0) {
+    return [];
+  }
+  return evidence.authProfiles
+    .filter((profile) => profile.mode !== undefined && !allowedModes.has(profile.mode))
+    .map((profile): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policyAuthProfileUnapprovedMode,
+        severity: "error",
+        message: `Auth profile '${profile.id}' uses mode '${profile.mode}' outside the policy allowlist.`,
+        source: "policy",
+        path: "openclaw config",
+        ocPath: profile.source,
+        target: profile.source,
+        requirement: `oc://${policyDocName}/auth/profiles/allowModes`,
+        fixHint: "Change the auth profile mode or update policy after review.",
+      };
+    });
+}
+
+function toolRiskFindings(
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  return evidence.tools
+    .filter((tool) => tool.risk === undefined)
+    .map((tool): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policyMissingToolRisk,
+        severity: "error",
+        message: `TOOLS.md tool '${tool.id}' has no explicit risk classification.`,
+        source: "policy",
+        path: "TOOLS.md",
+        line: tool.line,
+        ocPath: tool.source,
+        target: tool.source,
+        requirement: `oc://${policyDocName}/tools/requireMetadata`,
+        fixHint:
+          "Declare risk:low, risk:medium, risk:high, risk:critical, or an R0-R5 review alias.",
+      };
+    });
+}
+
+function toolUnknownRiskFindings(
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  return evidence.tools
+    .filter(
+      (tool) =>
+        tool.risk !== undefined &&
+        !KNOWN_RISK_LEVELS.includes(tool.risk as (typeof KNOWN_RISK_LEVELS)[number]),
+    )
+    .map((tool): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policyUnknownToolRisk,
+        severity: "error",
+        message: `TOOLS.md tool '${tool.id}' declares unknown risk '${tool.risk}'.`,
+        source: "policy",
+        path: "TOOLS.md",
+        line: tool.line,
+        ocPath: tool.source,
+        target: tool.source,
+        requirement: `oc://${policyDocName}/tools/requireMetadata`,
+        fixHint: `Use one of: ${KNOWN_RISK_LEVELS.join(", ")}.`,
+      };
+    });
+}
+
+function toolSensitivityFindings(
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  return evidence.tools.flatMap((tool): HealthFinding[] => {
+    if (tool.sensitivity === undefined) {
+      return [
+        {
+          checkId: CHECK_IDS.policyMissingToolSensitivity,
+          severity: "error",
+          message: `TOOLS.md tool '${tool.id}' has no declared artifact sensitivity.`,
+          source: "policy",
+          path: "TOOLS.md",
+          line: tool.line,
+          ocPath: tool.source,
+          target: tool.source,
+          requirement: `oc://${policyDocName}/tools/requireMetadata`,
+          fixHint: `Declare sensitivity as one of: ${KNOWN_SENSITIVITY_LEVELS.join(", ")}.`,
+        },
+      ];
+    }
+    if (
+      KNOWN_SENSITIVITY_LEVELS.includes(
+        tool.sensitivity as (typeof KNOWN_SENSITIVITY_LEVELS)[number],
+      )
+    ) {
+      return [];
+    }
+    return [
+      {
+        checkId: CHECK_IDS.policyUnknownToolSensitivity,
+        severity: "error",
+        message: `TOOLS.md tool '${tool.id}' declares unknown sensitivity '${tool.sensitivity}'.`,
+        source: "policy",
+        path: "TOOLS.md",
+        line: tool.line,
+        ocPath: tool.source,
+        target: tool.source,
+        requirement: `oc://${policyDocName}/tools/requireMetadata`,
+        fixHint: `Use one of: ${KNOWN_SENSITIVITY_LEVELS.join(", ")}.`,
+      },
+    ];
+  });
+}
+
+function toolOwnerFindings(
+  policyDocName: string,
+  evidence: PolicyEvidence,
+): readonly HealthFinding[] {
+  return evidence.tools
+    .filter((tool) => tool.owner === undefined)
+    .map((tool): HealthFinding => {
+      return {
+        checkId: CHECK_IDS.policyMissingToolOwner,
+        severity: "error",
+        message: `TOOLS.md tool '${tool.id}' has no declared owner.`,
+        source: "policy",
+        path: "TOOLS.md",
+        line: tool.line,
+        ocPath: tool.source,
+        target: tool.source,
+        requirement: `oc://${policyDocName}/tools/requireMetadata`,
+        fixHint: "Declare owner:<team-or-person> for this tool.",
+      };
+    });
+}
+
 async function readPolicyFile(
   ctx: HealthCheckContext,
 ): Promise<{ raw: string; path: string; displayName: string; ocDocName: string } | null> {
@@ -426,6 +1288,22 @@ async function readPolicyFile(
       displayName,
       ocDocName: basename(displayName),
     };
+  } catch (err) {
+    if (isNotFound(err)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function readWorkspaceFile(
+  ctx: HealthCheckContext,
+  fileName: string,
+): Promise<{ raw: string; path: string } | null> {
+  const path = resolveWorkspacePath(ctx, fileName);
+  try {
+    const fs = await import("node:fs/promises");
+    return { raw: await fs.readFile(path, "utf-8"), path };
   } catch (err) {
     if (isNotFound(err)) {
       return null;
@@ -603,6 +1481,69 @@ function policyChecksEnabled(ctx: HealthCheckContext, settings: PolicySettings):
   return settings.enabled !== false;
 }
 
+function requiredToolMetadata(policy: unknown): ReadonlySet<string> {
+  return new Set(readPolicyStringArray(policy, ["tools", "requireMetadata"]) ?? []);
+}
+
+function requiredAuthProfileMetadata(
+  policy: unknown,
+): ReadonlySet<(typeof SUPPORTED_AUTH_PROFILE_METADATA)[number]> {
+  const entries = readPolicyStringArray(policy, ["auth", "profiles", "requireMetadata"]) ?? [];
+  return new Set(
+    entries.filter((entry): entry is (typeof SUPPORTED_AUTH_PROFILE_METADATA)[number] =>
+      SUPPORTED_AUTH_PROFILE_METADATA.includes(
+        entry as (typeof SUPPORTED_AUTH_PROFILE_METADATA)[number],
+      ),
+    ),
+  );
+}
+
+function authProfileHasMetadata(
+  profile: PolicyAuthProfileEvidence,
+  metadata: (typeof SUPPORTED_AUTH_PROFILE_METADATA)[number],
+): boolean {
+  if (metadata === "provider") {
+    return profile.provider !== undefined && profile.provider.trim() !== "";
+  }
+  return (
+    profile.mode === "api_key" ||
+    profile.mode === "aws-sdk" ||
+    profile.mode === "oauth" ||
+    profile.mode === "token"
+  );
+}
+
+function readPolicyStringArray(
+  policy: unknown,
+  path: readonly string[],
+): readonly string[] | undefined {
+  let current: unknown = policy;
+  for (const part of path) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[part];
+  }
+  if (!Array.isArray(current) || !current.every((entry) => typeof entry === "string")) {
+    return undefined;
+  }
+  return current.map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+}
+
+function readStringList(policy: unknown, path: readonly string[]): readonly string[] {
+  return readPolicyStringArray(policy, path) ?? [];
+}
+
+function readPolicyBoolean(policy: unknown, path: readonly string[]): boolean | undefined {
+  let current: unknown = policy;
+  for (const part of path) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[part];
+  }
+  return typeof current === "boolean" ? current : undefined;
+}
 function policyPathSetting(ctx: HealthCheckContext): string {
   const configured = policySettings(ctx).path;
   return typeof configured === "string" && configured.trim() !== ""
