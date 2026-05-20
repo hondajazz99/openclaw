@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { hasOutboundReplyContent } from "openclaw/plugin-sdk/reply-payload";
 import {
   hasSessionAutoModelFallbackProvenance,
   hasConfiguredModelFallbacks,
@@ -49,6 +50,7 @@ import {
 } from "../fallback-state.js";
 import { DEFAULT_HEARTBEAT_ACK_MAX_CHARS, stripHeartbeatToken } from "../heartbeat.js";
 import {
+  getReplyPayloadMetadata,
   markReplyPayloadForSourceSuppressionDelivery,
   setReplyPayloadMetadata,
 } from "../reply-payload.js";
@@ -139,6 +141,89 @@ function buildSilentFallbackFailurePayload(params: {
   });
 }
 
+const DISCORD_MESSAGE_TOOL_ONLY_DELIVERY_GUARD_TEXT =
+  "⚠️ Discord delivery guard: I couldn't confirm a visible Discord reply for this turn. " +
+  "This chat is configured to use the message tool for visible replies, so automatic final delivery would otherwise be suppressed. " +
+  "Please retry or ask for the result again if the expected answer is missing.";
+
+function isDirectlyAddressedMessageToolOnlyTurn(sessionCtx: TemplateContext): boolean {
+  const chatType = normalizeOptionalString(sessionCtx.ChatType)?.toLowerCase();
+  return chatType === "direct" || chatType === "dm" || sessionCtx.WasMentioned === true;
+}
+
+function isDiscordMessageToolOnlyReplyGuardCandidate(params: {
+  followupRun: FollowupRun;
+  sessionCtx: TemplateContext;
+  isHeartbeat: boolean;
+  hasVisibleReplyEvidence: boolean;
+}): boolean {
+  if (
+    params.isHeartbeat ||
+    params.hasVisibleReplyEvidence ||
+    params.followupRun.run.sourceReplyDeliveryMode !== "message_tool_only" ||
+    params.followupRun.currentInboundEventKind === "room_event" ||
+    params.followupRun.run.silentExpected === true
+  ) {
+    return false;
+  }
+  const channelHints = [
+    params.sessionCtx.OriginatingChannel,
+    params.sessionCtx.Surface,
+    params.sessionCtx.Provider,
+    params.followupRun.originatingChannel,
+    params.followupRun.run.messageProvider,
+  ];
+  // Keep this first runtime guard Discord-specific; other message_tool_only providers need
+  // their own channel hints and privacy review before sharing this recovery path.
+  if (!channelHints.some((hint) => normalizeOptionalString(hint)?.toLowerCase() === "discord")) {
+    return false;
+  }
+  return (
+    params.followupRun.run.allowEmptyAssistantReplyAsSilent !== true ||
+    isDirectlyAddressedMessageToolOnlyTurn(params.sessionCtx)
+  );
+}
+
+function buildDiscordMessageToolOnlyDeliveryGuardPayload(): ReplyPayload {
+  return markReplyPayloadForSourceSuppressionDelivery({
+    text: DISCORD_MESSAGE_TOOL_ONLY_DELIVERY_GUARD_TEXT,
+    isError: true,
+  });
+}
+
+function isMessageToolOnlyGuardDeliverablePayload(payload: ReplyPayload): boolean {
+  if (!hasOutboundReplyContent(payload, { trimText: true })) {
+    return false;
+  }
+  if (
+    payload.isError ||
+    payload.isCompactionNotice ||
+    payload.isFallbackNotice ||
+    payload.isReasoning
+  ) {
+    return false;
+  }
+  const metadata = getReplyPayloadMetadata(payload);
+  return metadata?.beforeAgentRunBlocked !== true;
+}
+
+function markMessageToolOnlyGuardPayloadsForSourceDelivery(
+  payloads: ReplyPayload[],
+): ReplyPayload[] {
+  let markedSubstantivePayload = false;
+  return payloads.map((payload) => {
+    if (getReplyPayloadMetadata(payload)?.deliverDespiteSourceReplySuppression === true) {
+      markedSubstantivePayload = true;
+      return payload;
+    }
+    if (!markedSubstantivePayload && isMessageToolOnlyGuardDeliverablePayload(payload)) {
+      markedSubstantivePayload = true;
+      return markReplyPayloadForSourceSuppressionDelivery(payload);
+    }
+    return payload;
+  });
+}
+
 function hasNonEmptyStringArray(value: unknown): boolean {
   return Array.isArray(value) && value.some((entry) => typeof entry === "string" && entry.trim());
 }
@@ -178,6 +263,20 @@ function hasSuccessfulSideEffectDelivery(params: {
     hasNonEmptyStringArray(params.messagingToolSentMediaUrls) ||
     hasCommittedMessagingTargetDeliveryEvidence(params.messagingToolSentTargets) ||
     (params.successfulCronAdds ?? 0) > 0 ||
+    params.didSendDeterministicApprovalPrompt === true
+  );
+}
+
+function hasMessageToolOnlyVisibleReplyEvidence(params: {
+  messagingToolSentTexts?: string[];
+  messagingToolSentMediaUrls?: string[];
+  messagingToolSentTargets?: unknown[];
+  didSendDeterministicApprovalPrompt?: boolean;
+}): boolean {
+  return (
+    hasNonEmptyStringArray(params.messagingToolSentTexts) ||
+    hasNonEmptyStringArray(params.messagingToolSentMediaUrls) ||
+    hasCommittedMessagingTargetDeliveryEvidence(params.messagingToolSentTargets) ||
     params.didSendDeterministicApprovalPrompt === true
   );
 }
@@ -1537,6 +1636,8 @@ export async function runReplyAgent(params: {
         onTimeout: logVerbose,
       });
     }
+    // The Discord message-tool-only guard below relies on this drain: committed
+    // message.send evidence must settle before we decide whether a visible reply is missing.
 
     const usage = runResult.meta?.agentMeta?.usage;
     const promptTokens = runResult.meta?.agentMeta?.promptTokens;
@@ -1635,6 +1736,41 @@ export async function runReplyAgent(params: {
       successfulCronAdds: runResult.successfulCronAdds,
       didSendDeterministicApprovalPrompt: runResult.didSendDeterministicApprovalPrompt,
     });
+    const shouldApplyDiscordMessageToolOnlyDeliveryGuard =
+      isDiscordMessageToolOnlyReplyGuardCandidate({
+        followupRun,
+        sessionCtx,
+        isHeartbeat,
+        // Intentionally narrower than successfulSideEffectDelivery: Discord
+        // message_tool_only recovery should ignore tool-progress/block-stream
+        // chatter and cron side effects, and skip only after committed visible
+        // source-reply evidence.
+        hasVisibleReplyEvidence: hasMessageToolOnlyVisibleReplyEvidence({
+          messagingToolSentTexts: runResult.messagingToolSentTexts,
+          messagingToolSentMediaUrls: runResult.messagingToolSentMediaUrls,
+          messagingToolSentTargets: runResult.messagingToolSentTargets,
+          didSendDeterministicApprovalPrompt: runResult.didSendDeterministicApprovalPrompt,
+        }),
+      });
+    const returnDiscordMessageToolOnlyDeliveryGuardIfNeeded = async (): Promise<
+      ReplyPayload | undefined
+    > => {
+      if (!shouldApplyDiscordMessageToolOnlyDeliveryGuard) {
+        return undefined;
+      }
+      const guardPayload = buildDiscordMessageToolOnlyDeliveryGuardPayload();
+      logVerbose(
+        "discord message_tool_only delivery guard: synthesized visible guard payload after no committed visible reply evidence",
+      );
+      replyOperation.fail(
+        "run_failed",
+        new Error(
+          "Discord message_tool_only turn completed without successful visible message.send or deliverable final payload",
+        ),
+      );
+      await signalTypingIfNeeded([guardPayload], typingSignals);
+      return returnWithQueuedFollowupDrain(guardPayload);
+    };
     const returnSilentFallbackFailureIfNeeded = async (): Promise<ReplyPayload | undefined> => {
       const silentFallbackFailurePayload = buildSilentFallbackFailurePayload({
         fallbackTransition,
@@ -1725,6 +1861,10 @@ export async function runReplyAgent(params: {
       if (silentFallbackFailurePayload) {
         return silentFallbackFailurePayload;
       }
+      const deliveryGuardPayload = await returnDiscordMessageToolOnlyDeliveryGuardIfNeeded();
+      if (deliveryGuardPayload) {
+        return deliveryGuardPayload;
+      }
       return returnWithQueuedFollowupDrain(undefined);
     }
 
@@ -1774,6 +1914,10 @@ export async function runReplyAgent(params: {
       const silentFallbackFailurePayload = await returnSilentFallbackFailureIfNeeded();
       if (silentFallbackFailurePayload) {
         return silentFallbackFailurePayload;
+      }
+      const deliveryGuardPayload = await returnDiscordMessageToolOnlyDeliveryGuardIfNeeded();
+      if (deliveryGuardPayload) {
+        return deliveryGuardPayload;
       }
       return returnWithQueuedFollowupDrain(undefined);
     }
@@ -2102,6 +2246,12 @@ export async function runReplyAgent(params: {
     }
     if (responseUsageLine) {
       finalPayloads = appendUsageLine(finalPayloads, responseUsageLine);
+    }
+    if (shouldApplyDiscordMessageToolOnlyDeliveryGuard) {
+      logVerbose(
+        "discord message_tool_only delivery guard: marking first substantive final payload for source delivery",
+      );
+      finalPayloads = markMessageToolOnlyGuardPayloadsForSourceDelivery(finalPayloads);
     }
     if (isHookBlockedRun) {
       finalPayloads = markBeforeAgentRunBlockedPayloads(finalPayloads);
