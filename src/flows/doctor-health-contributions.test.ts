@@ -513,10 +513,11 @@ describe("doctor health contributions", () => {
       resolveDoctorHealthContributions().map((entry) => [entry.id, entry.previewSupport]),
     );
 
-    expect(previewSupport.get("doctor:release-configured-plugin-installs")).toBe("safe");
-    expect(previewSupport.get("doctor:plugin-registry")).toBe("safe");
-    expect(previewSupport.get("doctor:sandbox")).toBe("safe");
-    expect(previewSupport.get("doctor:shell-completion")).toBe("safe");
+    expect(previewSupport.get("doctor:release-configured-plugin-installs")).toBe("structured");
+    expect(previewSupport.get("doctor:plugin-registry")).toBe("structured");
+    expect(previewSupport.get("doctor:sandbox")).toBe("structured");
+    expect(previewSupport.get("doctor:shell-completion")).toBe("structured");
+    expect(previewSupport.get("doctor:gateway-health")).toBe("readonly");
     expect(previewSupport.get("doctor:auth-profiles")).toBe("unsupported");
     expect(previewSupport.get("doctor:gateway-auth")).toBe("unsupported");
     expect(previewSupport.get("doctor:memory-search")).toBe("unsupported");
@@ -649,7 +650,7 @@ describe("doctor health contributions", () => {
       option: { value: "doctor:shell-completion", label: "Shell completion" },
       source: "doctor",
       healthCheckIds: ["core/doctor/shell-completion"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run,
     } as Parameters<typeof runDoctorHealthContribution>[1];
     const ctx = {
@@ -671,7 +672,37 @@ describe("doctor health contributions", () => {
     expect(mocks.note).not.toHaveBeenCalledWith(expect.any(String), "Doctor preview");
   });
 
-  it("records safe detect-only findings in JSON dry-run previews", async () => {
+  it("keeps readonly preview contributions on their non-mutating run path", async () => {
+    const run = vi.fn(async () => undefined);
+    const contribution = {
+      id: "doctor:gateway-health",
+      kind: "core",
+      surface: "health",
+      option: { value: "doctor:gateway-health", label: "Gateway health" },
+      source: "doctor",
+      healthCheckIds: [],
+      previewSupport: "readonly",
+      run,
+    } as Parameters<typeof runDoctorHealthContribution>[1];
+    const ctx = {
+      cfg: {},
+      configResult: { cfg: {}, sourceLastTouchedVersion: "2026.5.2-test" },
+      sourceConfigValid: true,
+      prompter: buildDoctorPrompter(true),
+      runtime: { log: vi.fn(), error: vi.fn(), exit: vi.fn() },
+      options: { dryRun: true },
+      env: {},
+      cfgForPersistence: {},
+      configPath: "/tmp/fake-openclaw.json",
+    } as Parameters<typeof runDoctorHealthContribution>[0];
+
+    await runDoctorHealthContribution(ctx, contribution);
+
+    expect(run).toHaveBeenCalledWith(ctx);
+    expect(mocks.note).not.toHaveBeenCalledWith(expect.any(String), "Doctor preview");
+  });
+
+  it("records structured detect-only findings in JSON dry-run previews", async () => {
     const contribution = requireDoctorContribution("doctor:gateway-config");
     const previewReport = createDoctorRepairPreviewReport({ diff: false });
     const ctx = {

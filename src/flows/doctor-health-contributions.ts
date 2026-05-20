@@ -54,7 +54,7 @@ type DoctorHealthContribution = FlowContribution & {
   kind: "core";
   surface: "health";
   healthCheckIds: readonly string[];
-  previewSupport: "safe" | "unsupported";
+  previewSupport: "structured" | "readonly" | "unsupported";
   run: (ctx: DoctorHealthFlowContext) => Promise<void>;
 };
 
@@ -167,7 +167,7 @@ function createDoctorHealthContribution(params: {
   label: string;
   healthCheckIds?: readonly string[];
   hint?: string;
-  previewSupport?: "safe" | "unsupported";
+  previewSupport?: "structured" | "readonly" | "unsupported";
   run: (ctx: DoctorHealthFlowContext) => Promise<void>;
 }): DoctorHealthContribution {
   return {
@@ -290,7 +290,7 @@ export async function runDoctorHealthContribution(
   }
   if (
     isDoctorRepairPreview(ctx) &&
-    contribution.previewSupport === "safe" &&
+    contribution.previewSupport === "structured" &&
     contribution.healthCheckIds.length > 0
   ) {
     await runStructuredHealthRepairChecks(ctx, contribution.healthCheckIds);
@@ -1032,7 +1032,7 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:gateway-config",
       label: "Gateway config",
       healthCheckIds: ["core/doctor/gateway-config"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runGatewayConfigHealth,
     }),
     createDoctorHealthContribution({
@@ -1044,7 +1044,7 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:claude-cli",
       label: "Claude CLI",
       healthCheckIds: ["core/doctor/claude-cli"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runClaudeCliHealth,
     }),
     createDoctorHealthContribution({
@@ -1057,7 +1057,7 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:command-owner",
       label: "Command owner",
       healthCheckIds: ["core/doctor/command-owner"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runCommandOwnerHealth,
     }),
     createDoctorHealthContribution({
@@ -1070,21 +1070,21 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:legacy-plugin-manifests",
       label: "Legacy plugin manifests",
       healthCheckIds: ["core/doctor/legacy-plugin-manifests"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runLegacyPluginManifestHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:release-configured-plugin-installs",
       label: "Configured plugin repair",
       healthCheckIds: ["core/doctor/configured-plugin-installs"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runReleaseConfiguredPluginInstallsHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:plugin-registry",
       label: "Plugin registry",
       healthCheckIds: ["core/doctor/plugin-registry"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runPluginRegistryHealth,
     }),
     createDoctorHealthContribution({
@@ -1101,14 +1101,14 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:session-locks",
       label: "Session locks",
       healthCheckIds: ["core/doctor/session-locks"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runSessionLocksHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:session-transcripts",
       label: "Session transcripts",
       healthCheckIds: ["core/doctor/session-transcripts"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runSessionTranscriptsHealth,
     }),
     createDoctorHealthContribution({
@@ -1120,14 +1120,14 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:config-audit-scrub",
       label: "Config audit",
       healthCheckIds: ["core/doctor/config-audit-scrub"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runConfigAuditScrubHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:legacy-cron",
       label: "Legacy cron",
       healthCheckIds: ["core/doctor/legacy-cron-store", "core/doctor/legacy-whatsapp-crontab"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runLegacyCronHealth,
     }),
     createDoctorHealthContribution({
@@ -1138,7 +1138,7 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
         "core/doctor/sandbox/images",
         "core/doctor/sandbox-scope",
       ],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runSandboxHealth,
     }),
     createDoctorHealthContribution({
@@ -1149,56 +1149,56 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
         "core/doctor/gateway-services/config",
         "core/doctor/gateway-services/platform-notes",
       ],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runGatewayServicesHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:startup-channel-maintenance",
       label: "Startup channel maintenance",
       healthCheckIds: ["core/doctor/startup-channel-maintenance"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runStartupChannelMaintenanceHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:security",
       label: "Security",
       healthCheckIds: ["core/doctor/security"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runSecurityHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:browser",
       label: "Browser",
       healthCheckIds: ["core/doctor/browser", "core/doctor/browser-clawd-profile-residue"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runBrowserHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:oauth-tls",
       label: "OAuth TLS",
       healthCheckIds: ["core/doctor/oauth-tls"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runOpenAIOAuthTlsHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:hooks-model",
       label: "Hooks model",
       healthCheckIds: ["core/doctor/hooks-model"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runHooksModelHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:systemd-linger",
       label: "systemd linger",
       healthCheckIds: ["core/doctor/systemd-linger"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runSystemdLingerHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:workspace-status",
       label: "Workspace status",
       healthCheckIds: ["core/doctor/workspace-status"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runWorkspaceStatusHealth,
     }),
     createDoctorHealthContribution({
@@ -1211,20 +1211,20 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:bootstrap-size",
       label: "Bootstrap size",
       healthCheckIds: ["core/doctor/bootstrap-size"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runBootstrapSizeHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:shell-completion",
       label: "Shell completion",
       healthCheckIds: ["core/doctor/shell-completion"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runShellCompletionHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:gateway-health",
       label: "Gateway health",
-      previewSupport: "safe",
+      previewSupport: "readonly",
       run: runGatewayHealthChecks,
     }),
     createDoctorHealthContribution({
@@ -1256,14 +1256,14 @@ export function resolveDoctorHealthContributions(): DoctorHealthContribution[] {
       id: "doctor:workspace-suggestions",
       label: "Workspace suggestions",
       healthCheckIds: ["core/doctor/workspace-suggestions"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runWorkspaceSuggestionsHealth,
     }),
     createDoctorHealthContribution({
       id: "doctor:final-config-validation",
       label: "Final config validation",
       healthCheckIds: ["core/doctor/final-config-validation"],
-      previewSupport: "safe",
+      previewSupport: "structured",
       run: runFinalConfigValidationHealth,
     }),
   ];
