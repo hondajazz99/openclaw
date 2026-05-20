@@ -125,7 +125,8 @@ export const OS_SYMBOL_MAP = {
   SB0000: "SB", // Sugar #11
   CT0000: "CT", // Cotton #2
   KC0000: "KC", // Coffee Arabica C
-  CC0000: "CC", // Cocoa  // nosemgrep: openclaw-dangerous-host-env-override-pivots
+  // nosemgrep: security.opengrep.ghsa-j425-whc4-4jgc.openclaw-dangerous-host-env-override-pivots
+  CC0000: "CC", // Cocoa (commodity code, not CC env var)
   OJF0000: "OJ", // FCOJ (Orange Juice)
 
   // ─ CME 畜牧 ──────────────────────────────────────────────────────────
