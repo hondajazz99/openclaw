@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { InstalledPluginIndex } from "./installed-plugin-index.js";
@@ -47,8 +48,8 @@ describe("plugin control-plane context", () => {
     const contextA = resolvePluginDiscoveryContext({ config, env: envA });
     const contextB = resolvePluginDiscoveryContext({ config, env: envB });
 
-    expect(contextA.loadPaths).toEqual([path.resolve("/openclaw/a/plugins"), path.resolve("/opt/shared")]);
-    expect(contextB.loadPaths).toEqual([path.resolve("/openclaw/b/plugins"), path.resolve("/opt/shared")]);
+    expect(contextA.loadPaths).toEqual(["/openclaw/a/plugins", "/opt/shared"]);
+    expect(contextB.loadPaths).toEqual(["/openclaw/b/plugins", "/opt/shared"]);
     expect(resolvePluginDiscoveryFingerprint({ config, env: envA })).not.toBe(
       resolvePluginDiscoveryFingerprint({ config, env: envB }),
     );
@@ -92,16 +93,22 @@ describe("plugin control-plane context", () => {
   it("keeps the canonical context inspectable for cache diagnostics", () => {
     const context = resolvePluginControlPlaneContext({
       config: { plugins: { load: { paths: ["/opt/plugins"] } } },
-      env: { HOME: "/home/a", OPENCLAW_HOME: "/openclaw/a" } as NodeJS.ProcessEnv,
+      env: {
+        HOME: "/home/a",
+        OPENCLAW_HOME: "/openclaw/a",
+        OPENCLAW_DISABLE_BUNDLED_PLUGINS: "1",
+      } as NodeJS.ProcessEnv,
       inventoryFingerprint: "inventory",
       policyHash: "policy",
     });
 
-    expect(context).toMatchObject({
+    expect(context).toStrictEqual({
       discovery: {
-        loadPaths: [path.resolve("/opt/plugins")],
+        loadPaths: ["/opt/plugins"],
         roots: {
-          global: path.resolve("/openclaw/a/.openclaw/extensions"),
+          stock: path.join(os.tmpdir(), "openclaw-empty-bundled-plugins"),
+          global: "/openclaw/a/.openclaw/extensions",
+          workspace: undefined,
         },
       },
       inventoryFingerprint: "inventory",

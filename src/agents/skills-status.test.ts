@@ -1,28 +1,11 @@
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { buildWorkspaceSkillStatus } from "./skills-status.js";
 import { createCanonicalFixtureSkill } from "./skills.test-helpers.js";
 import type { SkillEntry } from "./skills/types.js";
 
-const tempDirs: string[] = [];
-
-async function createTempDir(prefix: string) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
+type SkillStatus = ReturnType<typeof buildWorkspaceSkillStatus>["skills"][number];
 
 describe("buildWorkspaceSkillStatus", () => {
-  afterEach(async () => {
-    await Promise.all(
-      tempDirs
-        .splice(0)
-        .map((dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })),
-    );
-  });
-
   it("does not surface install options for OS-scoped skills on unsupported platforms", () => {
     if (process.platform === "win32") {
       // Keep this simple; win32 platform naming is already explicitly handled elsewhere.
@@ -56,8 +39,44 @@ describe("buildWorkspaceSkillStatus", () => {
     };
 
     const report = buildWorkspaceSkillStatus("/tmp/ws", { entries: [entry] });
-    expect(report.skills).toHaveLength(1);
-    expect(report.skills[0]?.install).toEqual([]);
+    expect(report.skills).toStrictEqual([
+      {
+        name: "os-scoped",
+        description: "test",
+        source: "test",
+        bundled: false,
+        filePath: "/tmp/os-scoped",
+        baseDir: "/tmp",
+        skillKey: "os-scoped",
+        primaryEnv: undefined,
+        emoji: undefined,
+        homepage: undefined,
+        always: false,
+        disabled: false,
+        blockedByAllowlist: false,
+        blockedByAgentFilter: false,
+        eligible: false,
+        modelVisible: false,
+        userInvocable: true,
+        commandVisible: false,
+        requirements: {
+          anyBins: [],
+          bins: ["fakebin"],
+          config: [],
+          env: [],
+          os: [mismatchedOs],
+        },
+        missing: {
+          anyBins: [],
+          bins: ["fakebin"],
+          config: [],
+          env: [],
+          os: [mismatchedOs],
+        },
+        configChecks: [],
+        install: [],
+      },
+    ]);
   });
 
   it("does not expose raw config values in config checks", () => {
@@ -118,43 +137,6 @@ describe("buildWorkspaceSkillStatus", () => {
     expect(skill?.commandVisible).toBe(false);
   });
 
-  it("reports skill-declared agent interface metadata", async () => {
-    const baseDir = await createTempDir("openclaw-skill-agent-");
-    const interfacePath = path.join(baseDir, "agents", "openai.yaml");
-    await fs.mkdir(path.dirname(interfacePath), { recursive: true });
-    await fs.writeFile(
-      interfacePath,
-      [
-        "interface:",
-        '  display_name: "ClawSweeper"',
-        '  short_description: "Inspect ClawSweeper reports"',
-        '  default_prompt: "Review recent ClawSweeper reports."',
-        "",
-      ].join("\n"),
-      "utf-8",
-    );
-
-    const entry: SkillEntry = {
-      skill: createFixtureSkill({
-        name: "clawsweeper",
-        description: "test",
-        filePath: path.join(baseDir, "SKILL.md"),
-        baseDir,
-        source: "test",
-      }),
-      frontmatter: {},
-    };
-
-    const report = buildWorkspaceSkillStatus(baseDir, { entries: [entry] });
-
-    expect(report.skills[0]?.agentInterface).toEqual({
-      displayName: "ClawSweeper",
-      shortDescription: "Inspect ClawSweeper reports",
-      defaultPrompt: "Review recent ClawSweeper reports.",
-      filePath: interfacePath,
-    });
-  });
-
   it("uses default-visible exposure semantics when older entries omit exposure fields", () => {
     const entry: SkillEntry = {
       skill: createFixtureSkill({
@@ -213,8 +195,9 @@ describe("buildWorkspaceSkillStatus", () => {
     expect(report.agentId).toBe("specialist");
     expect(report.agentSkillFilter).toEqual(["alpha"]);
     expect(report.skills.find((skill) => skill.name === "alpha")?.blockedByAgentFilter).toBe(false);
-    expect(report.skills.find((skill) => skill.name === "alpha")?.modelVisible).toBe(true);
-    expect(report.skills.find((skill) => skill.name === "beta")?.blockedByAgentFilter).toBe(true);
+    const byName = skillStatusByName(report.skills);
+    expect(requireSkillStatus(byName, "alpha").modelVisible).toBe(true);
+    expect(requireSkillStatus(byName, "beta").blockedByAgentFilter).toBe(true);
     expect(report.skills.find((skill) => skill.name === "beta")?.modelVisible).toBe(false);
   });
 
@@ -287,7 +270,7 @@ describe("buildWorkspaceSkillStatus", () => {
       ],
     });
 
-    const byName = new Map(report.skills.map((skill) => [skill.name, skill]));
+    const byName = skillStatusByName(report.skills);
     expect(report.agentSkillFilter).toEqual([
       "ready",
       "needs-bin",
@@ -297,60 +280,102 @@ describe("buildWorkspaceSkillStatus", () => {
       "disabled",
       "bundled-blocked",
     ]);
-    expect(byName.get("ready")).toMatchObject({
+    expectStatusFlags(requireSkillStatus(byName, "ready"), {
       eligible: true,
       modelVisible: true,
       commandVisible: true,
     });
-    expect(byName.get("needs-bin")).toMatchObject({
+    const needsBin = requireSkillStatus(byName, "needs-bin");
+    expectStatusFlags(needsBin, {
       eligible: false,
       modelVisible: false,
       commandVisible: false,
-      missing: { bins: [missingBin] },
-      install: [
-        {
-          kind: "node",
-          label: "Install @openclaw/missing-skill-bin (pnpm)",
-          bins: [missingBin],
-        },
-      ],
     });
-    expect(byName.get("needs-env")).toMatchObject({
-      eligible: false,
-      primaryEnv: "OPENCLAW_TEST_MISSING_SKILL_KEY",
-      missing: { env: ["OPENCLAW_TEST_MISSING_SKILL_KEY"] },
+    expect(needsBin.missing).toStrictEqual({
+      anyBins: [],
+      bins: [missingBin],
+      config: [],
+      env: [],
+      os: [],
     });
-    expect(byName.get("prompt-hidden")).toMatchObject({
+    expect(needsBin.install).toStrictEqual([
+      {
+        kind: "node",
+        id: "node-0",
+        label: "Install @openclaw/missing-skill-bin (pnpm)",
+        bins: [missingBin],
+      },
+    ]);
+    const needsEnv = requireSkillStatus(byName, "needs-env");
+    expect(needsEnv.eligible).toBe(false);
+    expect(needsEnv.primaryEnv).toBe("OPENCLAW_TEST_MISSING_SKILL_KEY");
+    expect(needsEnv.missing).toStrictEqual({
+      anyBins: [],
+      bins: [],
+      config: [],
+      env: ["OPENCLAW_TEST_MISSING_SKILL_KEY"],
+      os: [],
+    });
+    expectStatusFlags(requireSkillStatus(byName, "prompt-hidden"), {
       eligible: true,
       modelVisible: false,
       commandVisible: true,
     });
-    expect(byName.get("slash-hidden")).toMatchObject({
+    const slashHidden = requireSkillStatus(byName, "slash-hidden");
+    expectStatusFlags(slashHidden, {
       eligible: true,
       modelVisible: true,
-      userInvocable: false,
       commandVisible: false,
     });
-    expect(byName.get("agent-filtered")).toMatchObject({
+    expect(slashHidden.userInvocable).toBe(false);
+    const agentFiltered = requireSkillStatus(byName, "agent-filtered");
+    expectStatusFlags(agentFiltered, {
       eligible: true,
-      blockedByAgentFilter: true,
       modelVisible: false,
       commandVisible: false,
     });
-    expect(byName.get("disabled")).toMatchObject({
+    expect(agentFiltered.blockedByAgentFilter).toBe(true);
+    const disabled = requireSkillStatus(byName, "disabled");
+    expectStatusFlags(disabled, {
       eligible: false,
-      disabled: true,
       modelVisible: false,
       commandVisible: false,
     });
-    expect(byName.get("bundled-blocked")).toMatchObject({
+    expect(disabled.disabled).toBe(true);
+    const bundledBlocked = requireSkillStatus(byName, "bundled-blocked");
+    expectStatusFlags(bundledBlocked, {
       eligible: false,
-      blockedByAllowlist: true,
       modelVisible: false,
       commandVisible: false,
     });
+    expect(bundledBlocked.blockedByAllowlist).toBe(true);
   });
 });
+
+function skillStatusByName(skills: readonly SkillStatus[]): Map<string, SkillStatus> {
+  return new Map(skills.map((skill) => [skill.name, skill]));
+}
+
+function requireSkillStatus(byName: ReadonlyMap<string, SkillStatus>, name: string): SkillStatus {
+  const status = byName.get(name);
+  if (!status) {
+    throw new Error(`expected skill status ${name}`);
+  }
+  return status;
+}
+
+function expectStatusFlags(
+  status: SkillStatus,
+  expected: {
+    eligible: boolean;
+    modelVisible: boolean;
+    commandVisible: boolean;
+  },
+): void {
+  expect(status.eligible).toBe(expected.eligible);
+  expect(status.modelVisible).toBe(expected.modelVisible);
+  expect(status.commandVisible).toBe(expected.commandVisible);
+}
 
 function createEntry(
   name: string,

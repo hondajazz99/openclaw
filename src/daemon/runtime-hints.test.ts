@@ -1,59 +1,52 @@
 import { describe, expect, it } from "vitest";
 import { buildPlatformRuntimeLogHints, buildPlatformServiceStartHints } from "./runtime-hints.js";
-import { resolveGatewayLogPaths, resolveGatewayRestartLogPath } from "./restart-logs.js";
-
-function toDarwinDisplayPath(value: string): string {
-  return value.replace(/\\/g, "/").replace(/^[A-Za-z]:/, "");
-}
 
 describe("buildPlatformRuntimeLogHints", () => {
   it("renders launchd log hints on darwin", () => {
-    const env = {
-      OPENCLAW_STATE_DIR: "/tmp/openclaw-state",
-      OPENCLAW_LOG_PREFIX: "gateway",
-    };
-    const logs = resolveGatewayLogPaths(env);
-    const restartLog = resolveGatewayRestartLogPath(env);
     expect(
       buildPlatformRuntimeLogHints({
         platform: "darwin",
-        env,
+        env: {
+          HOME: "/Users/test",
+          OPENCLAW_STATE_DIR: "/tmp/openclaw-state",
+          OPENCLAW_LOG_PREFIX: "gateway",
+        },
         systemdServiceName: "openclaw-gateway",
         windowsTaskName: "OpenClaw Gateway",
       }),
     ).toEqual([
-      `Launchd stdout (if installed): ${toDarwinDisplayPath(logs.stdoutPath)}`,
-      `Launchd stderr (if installed): ${toDarwinDisplayPath(logs.stderrPath)}`,
-      `Restart attempts: ${toDarwinDisplayPath(restartLog)}`,
+      "Launchd stdout (if installed): /Users/test/Library/Logs/openclaw/gateway.log",
+      "Launchd stderr (if installed): suppressed",
+      "Restart attempts: /tmp/openclaw-state/logs/gateway-restart.log",
     ]);
   });
 
   it("renders systemd and windows hints by platform", () => {
-    const env = {
-      OPENCLAW_STATE_DIR: "/tmp/openclaw-state",
-    };
-    const restartLog = resolveGatewayRestartLogPath(env);
     expect(
       buildPlatformRuntimeLogHints({
         platform: "linux",
-        env,
+        env: {
+          OPENCLAW_STATE_DIR: "/tmp/openclaw-state",
+        },
         systemdServiceName: "openclaw-gateway",
         windowsTaskName: "OpenClaw Gateway",
       }),
     ).toEqual([
       "Logs: journalctl --user -u openclaw-gateway.service -n 200 --no-pager",
-      `Restart attempts: ${restartLog}`,
+      "Restart attempts: /tmp/openclaw-state/logs/gateway-restart.log",
     ]);
     expect(
       buildPlatformRuntimeLogHints({
         platform: "win32",
-        env,
+        env: {
+          OPENCLAW_STATE_DIR: "/tmp/openclaw-state",
+        },
         systemdServiceName: "openclaw-gateway",
         windowsTaskName: "OpenClaw Gateway",
       }),
     ).toEqual([
       'Logs: schtasks /Query /TN "OpenClaw Gateway" /V /FO LIST',
-      `Restart attempts: ${restartLog}`,
+      "Restart attempts: /tmp/openclaw-state/logs/gateway-restart.log",
     ]);
   });
 });

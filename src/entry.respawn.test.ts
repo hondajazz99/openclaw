@@ -10,6 +10,23 @@ import {
   runCliRespawnPlan,
 } from "./entry.respawn.js";
 
+type CliRespawnPlan = NonNullable<ReturnType<typeof buildCliRespawnPlan>>;
+
+function expectCliRespawnPlan(plan: ReturnType<typeof buildCliRespawnPlan>): CliRespawnPlan {
+  if (plan === null) {
+    throw new Error("Expected CLI respawn plan");
+  }
+  return plan;
+}
+
+function requireFirstMockCall(mock: { mock: { calls: unknown[][] } }, label: string): unknown[] {
+  const [call] = mock.mock.calls;
+  if (!call) {
+    throw new Error(`expected ${label} call`);
+  }
+  return call;
+}
+
 describe("buildCliRespawnPlan", () => {
   it("returns null when respawn policy skips the argv", () => {
     expect(
@@ -31,12 +48,12 @@ describe("buildCliRespawnPlan", () => {
     platform: "linux",
     });
 
-    expect(plan).not.toBeNull();
-    expect(plan?.command).toBe(process.execPath);
-    expect(plan?.argv[0]).toBe(EXPERIMENTAL_WARNING_FLAG);
-    expect(plan?.env.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/certs/ca-certificates.crt");
-    expect(plan?.env[OPENCLAW_NODE_EXTRA_CA_CERTS_READY]).toBe("1");
-    expect(plan?.env[OPENCLAW_NODE_OPTIONS_READY]).toBe("1");
+    const respawnPlan = expectCliRespawnPlan(plan);
+    expect(respawnPlan.command).toBe(process.execPath);
+    expect(respawnPlan.argv[0]).toBe(EXPERIMENTAL_WARNING_FLAG);
+    expect(respawnPlan.env.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/certs/ca-certificates.crt");
+    expect(respawnPlan.env[OPENCLAW_NODE_EXTRA_CA_CERTS_READY]).toBe("1");
+    expect(respawnPlan.env[OPENCLAW_NODE_OPTIONS_READY]).toBe("1");
   });
 
   it.each(["tui", "terminal", "chat"] as const)(
@@ -50,11 +67,11 @@ describe("buildCliRespawnPlan", () => {
       platform: "linux",
       });
 
-      expect(plan).not.toBeNull();
-      expect(plan?.argv).toEqual(["openclaw", command]);
-      expect(plan?.env.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/certs/ca-certificates.crt");
-      expect(plan?.env[OPENCLAW_NODE_EXTRA_CA_CERTS_READY]).toBe("1");
-      expect(plan?.env[OPENCLAW_NODE_OPTIONS_READY]).toBeUndefined();
+      const respawnPlan = expectCliRespawnPlan(plan);
+      expect(respawnPlan.argv).toEqual(["openclaw", command]);
+      expect(respawnPlan.env.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/certs/ca-certificates.crt");
+      expect(respawnPlan.env[OPENCLAW_NODE_EXTRA_CA_CERTS_READY]).toBe("1");
+      expect(respawnPlan.env[OPENCLAW_NODE_OPTIONS_READY]).toBeUndefined();
     },
   );
 
@@ -62,7 +79,7 @@ describe("buildCliRespawnPlan", () => {
     expect(
       buildCliRespawnPlan({
         argv: ["node", "openclaw", "tui"],
-        env: {},
+        env: { [OPENCLAW_NODE_EXTRA_CA_CERTS_READY]: "1" },
         execArgv: [],
         autoNodeExtraCaCerts: undefined,
       }),
@@ -78,7 +95,8 @@ describe("buildCliRespawnPlan", () => {
     platform: "linux",
     });
 
-    expect(plan?.env.NODE_EXTRA_CA_CERTS).toBe("/custom/ca.pem");
+    const respawnPlan = expectCliRespawnPlan(plan);
+    expect(respawnPlan.env.NODE_EXTRA_CA_CERTS).toBe("/custom/ca.pem");
   });
 
   it("returns null when both respawn guards are already satisfied", () => {
@@ -121,8 +139,13 @@ describe("buildCliRespawnPlan", () => {
       platform: "linux",
     });
 
-    expect(plan?.command).toBe("node");
-    expect(plan?.argv).toEqual([EXPERIMENTAL_WARNING_FLAG, "/usr/local/bin/openclaw", "status"]);
+    const respawnPlan = expectCliRespawnPlan(plan);
+    expect(respawnPlan.command).toBe("node");
+    expect(respawnPlan.argv).toEqual([
+      EXPERIMENTAL_WARNING_FLAG,
+      "/usr/local/bin/openclaw",
+      "status",
+    ]);
   });
 });
 
@@ -173,9 +196,12 @@ describe("runCliRespawnPlan", () => {
         env: { OPENCLAW_NODE_OPTIONS_READY: "1" },
       },
     );
-    expect(attachChildProcessBridge).toHaveBeenCalledWith(child, {
-      onSignal: expect.any(Function),
-    });
+    const [bridgeChild, bridgeOptions] = requireFirstMockCall(
+      attachChildProcessBridge,
+      "child process bridge attach",
+    );
+    expect(bridgeChild).toBe(child);
+    expect(bridgeOptions).toEqual({ onSignal: expect.any(Function) });
 
     child.emit("exit", 0, null);
 

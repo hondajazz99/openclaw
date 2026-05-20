@@ -1,4 +1,3 @@
-import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { REDACTED_SENTINEL } from "../config/redact-snapshot.js";
 import { createEmptyPluginRegistry } from "../plugins/registry-empty.js";
@@ -66,14 +65,13 @@ describe("trajectory metadata", () => {
         workspaceDir?: string;
         sessionFile?: string;
       };
-      const invocation = harness.invocation as string[] | undefined;
-      expect(invocation?.[0]).toBe("node");
-      expect(invocation?.[1]?.replaceAll("\\", "/")).toBe("~/project/openclaw.js");
-      expect(invocation?.[2]).toBe("--api-key");
-      expect(invocation?.[3]).toBe("<redacted>");
-      expect(invocation?.[4]?.replaceAll("\\", "/")).toMatch(
-        /^--config=(\$OPENCLAW_STATE_DIR|\/Users\/tester\/\.openclaw)\/openclaw\.json$/,
-      );
+      expect(harness.invocation).toEqual([
+        "node",
+        "~/project/openclaw.js",
+        "--api-key",
+        "<redacted>",
+        "--config=$OPENCLAW_STATE_DIR/openclaw.json",
+      ]);
       expect(harness.entrypoint).toBe("~/project/openclaw.js");
       expect(harness.workspaceDir).toBe("~/project");
       expect(harness.sessionFile).toBe("~/project/session.jsonl");
@@ -111,7 +109,6 @@ describe("trajectory metadata", () => {
       migrationProviderIds: [],
       memoryEmbeddingProviderIds: [],
       agentHarnessIds: ["pi"],
-      gatewayMethods: [],
       cliCommands: [],
       services: [],
       gatewayDiscoveryServiceIds: [],
@@ -148,7 +145,7 @@ describe("trajectory metadata", () => {
           {
             name: "weather",
             description: "Check weather",
-            filePath: path.resolve("/tmp/workspace/skills/weather/SKILL.md"),
+            filePath: "/tmp/workspace/skills/weather/SKILL.md",
             baseDir: "/tmp/workspace/skills/weather",
             source: "workspace",
             sourceInfo: {
@@ -173,10 +170,8 @@ describe("trajectory metadata", () => {
     expect(config.redacted?.providers?.openai?.apiKey).toBe(REDACTED_SENTINEL);
     expect(plugins.source).toBe("active-registry");
     expect(plugins.entries?.map((entry) => entry.id)).toEqual(["demo-plugin"]);
-    expect(skills.entries?.[0]).toMatchObject({
-      id: "weather",
-      filePath: path.resolve("/tmp/workspace/skills/weather/SKILL.md"),
-    });
+    expect(skills.entries?.[0]?.id).toBe("weather");
+    expect(skills.entries?.[0]?.filePath).toBe("/tmp/workspace/skills/weather/SKILL.md");
   });
 
   it("captures final artifact summaries for export sidecars", () => {
@@ -204,14 +199,13 @@ describe("trajectory metadata", () => {
       messagingToolSentTargets: [],
     });
 
-    expect(artifacts).toMatchObject({
-      finalStatus: "success",
-      assistantTexts: ["done"],
-      itemLifecycle: {
-        startedCount: 2,
-        completedCount: 2,
-        activeCount: 0,
-      },
-    });
+    expect(artifacts.finalStatus).toBe("success");
+    expect(artifacts.assistantTexts).toEqual(["done"]);
+    const lifecycle = artifacts.itemLifecycle as
+      | { startedCount?: number; completedCount?: number; activeCount?: number }
+      | undefined;
+    expect(lifecycle?.startedCount).toBe(2);
+    expect(lifecycle?.completedCount).toBe(2);
+    expect(lifecycle?.activeCount).toBe(0);
   });
 });

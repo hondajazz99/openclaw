@@ -37,7 +37,7 @@ function resolveTaskName(env: GatewayServiceEnv): string {
 
 function shouldFallbackToStartupEntry(params: { code: number; detail: string }): boolean {
   return (
-    /access is denied/i.test(params.detail) ||
+    /(?:access is denied|acceso denegado)/i.test(params.detail) ||
     params.code === 124 ||
     /schtasks timed out/i.test(params.detail) ||
     /schtasks produced no output/i.test(params.detail)
@@ -79,20 +79,19 @@ function sanitizeWindowsFilename(value: string): string {
   return value.replace(/[<>:"/\\|?*]/g, "_").replace(/\p{Cc}/gu, "_");
 }
 
-function resolveStartupEntryPath(env: GatewayServiceEnv): string {
+function resolveStartupEntryPath(env: GatewayServiceEnv, extension?: "cmd" | "vbs"): string {
   const taskName = resolveTaskName(env);
-  return path.join(resolveWindowsStartupDir(env), `${sanitizeWindowsFilename(taskName)}.vbs`);
-}
-
-function resolveLegacyStartupEntryPath(env: GatewayServiceEnv): string {
-  const taskName = resolveTaskName(env);
-  return path.join(resolveWindowsStartupDir(env), `${sanitizeWindowsFilename(taskName)}.cmd`);
+  const entryExtension = extension ?? (shouldUseHiddenWindowsTaskLauncher(env) ? "vbs" : "cmd");
+  return path.join(
+    resolveWindowsStartupDir(env),
+    `${sanitizeWindowsFilename(taskName)}.${entryExtension}`,
+  );
 }
 
 function resolveStartupEntryPaths(env: GatewayServiceEnv): string[] {
-  const primary = resolveStartupEntryPath(env);
-  const legacy = resolveLegacyStartupEntryPath(env);
-  return primary === legacy ? [primary] : [primary, legacy];
+  const primaryPath = resolveStartupEntryPath(env);
+  const legacyCmdPath = resolveStartupEntryPath(env, "cmd");
+  return Array.from(new Set([primaryPath, legacyCmdPath]));
 }
 
 // `/TR` is parsed by schtasks itself, while the generated `gateway.cmd` line is parsed by cmd.exe.
@@ -117,6 +116,19 @@ function resolveTaskUser(env: GatewayServiceEnv): string | null {
     return `${domain}\\${username}`;
   }
   return username;
+}
+
+function shouldUseHiddenWindowsTaskLauncher(env: GatewayServiceEnv): boolean {
+  const value = normalizeLowercaseStringOrEmpty(env.OPENCLAW_WINDOWS_TASK_HIDDEN_LAUNCHER);
+  return value === "1" || value === "true" || value === "yes";
+}
+
+function resolveTaskLauncherScriptPath(env: GatewayServiceEnv, scriptPath: string): string {
+  if (!shouldUseHiddenWindowsTaskLauncher(env)) {
+    return scriptPath;
+  }
+  const parsed = path.parse(scriptPath);
+  return path.join(parsed.dir, `${parsed.name}.vbs`);
 }
 
 export async function readScheduledTaskCommand(
@@ -288,19 +300,39 @@ function buildTaskScript({
   return `${lines.join("\r\n")}\r\n`;
 }
 
-function escapeVbsString(value: string): string {
-  return value.replace(/"/g, '""');
+function renderStartupLaunchCommand(scriptPath: string): string {
+  return `start "" /min cmd.exe /d /c ${quoteCmdScriptArg(scriptPath)}`;
 }
 
 function buildStartupLauncherScript(params: { description?: string; scriptPath: string }): string {
-  const lines = ['Set shell = CreateObject("WScript.Shell")'];
+  const lines = ["@echo off"];
   const trimmedDescription = params.description?.trim();
   if (trimmedDescription) {
     assertNoCmdLineBreak(trimmedDescription, "Startup launcher description");
-    lines.unshift(`' ${trimmedDescription}`);
+    lines.push(`rem ${trimmedDescription}`);
   }
-  const commandLine = `cmd.exe /d /c ${quoteCmdScriptArg(params.scriptPath)}`;
-  lines.push(`shell.Run "${escapeVbsString(commandLine)}", 0, False`);
+  lines.push(renderStartupLaunchCommand(params.scriptPath));
+  return `${lines.join("\r\n")}\r\n`;
+}
+
+function quoteVbsString(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function quoteVbsRunCommand(scriptPath: string): string {
+  return quoteVbsString(`"${scriptPath}"`);
+}
+
+function buildHiddenLauncherScript(params: { description?: string; scriptPath: string }): string {
+  const lines = [];
+  const trimmedDescription = params.description?.trim();
+  if (trimmedDescription) {
+    assertNoCmdLineBreak(trimmedDescription, "Hidden launcher description");
+    lines.push(`' ${trimmedDescription}`);
+  }
+  lines.push(
+    `CreateObject("WScript.Shell").Run ${quoteVbsRunCommand(params.scriptPath)}, 0, False`,
+  );
   return `${lines.join("\r\n")}\r\n`;
 }
 
@@ -318,9 +350,7 @@ async function isStartupEntryInstalled(env: GatewayServiceEnv): Promise<boolean>
     try {
       await fs.access(startupEntryPath);
       return true;
-    } catch {
-      // continue
-    }
+    } catch {}
   }
   return false;
 }
@@ -620,10 +650,12 @@ async function writeScheduledTaskScript({
   description,
 }: Omit<GatewayServiceInstallArgs, "stdout">): Promise<{
   scriptPath: string;
+  taskLaunchPath: string;
   taskDescription: string;
 }> {
   await assertSchtasksAvailable().catch(() => undefined);
   const scriptPath = resolveTaskScriptPath(env);
+  const taskLaunchPath = resolveTaskLauncherScriptPath(env, scriptPath);
   await fs.mkdir(path.dirname(scriptPath), { recursive: true });
   const taskDescription = resolveGatewayServiceDescription({ env, environment, description });
   const script = buildTaskScript({
@@ -633,7 +665,14 @@ async function writeScheduledTaskScript({
     environment,
   });
   await fs.writeFile(scriptPath, script, "utf8");
-  return { scriptPath, taskDescription };
+  if (taskLaunchPath !== scriptPath) {
+    const launcher = buildHiddenLauncherScript({
+      description: taskDescription,
+      scriptPath,
+    });
+    await fs.writeFile(taskLaunchPath, launcher, "utf8");
+  }
+  return { scriptPath, taskLaunchPath, taskDescription };
 }
 
 export async function stageScheduledTask({
@@ -651,7 +690,7 @@ async function updateExistingScheduledTask(params: {
   env: GatewayServiceEnv;
   stdout: NodeJS.WritableStream;
   taskName: string;
-  quotedScript: string;
+  quotedLaunchPath: string;
   scriptPath: string;
 }): Promise<boolean> {
   if (!(await isRegisteredScheduledTask(params.env))) {
@@ -662,7 +701,7 @@ async function updateExistingScheduledTask(params: {
     "/TN",
     params.taskName,
     "/TR",
-    params.quotedScript,
+    params.quotedLaunchPath,
   ]);
   if (change.code !== 0) {
     return false;
@@ -835,14 +874,15 @@ async function activateScheduledTask(params: {
   env: GatewayServiceEnv;
   stdout: NodeJS.WritableStream;
   scriptPath: string;
+  taskLaunchPath: string;
   description?: string;
 }) {
   const taskDescription = params.description ?? "OpenClaw Gateway";
 
   const taskName = resolveTaskName(params.env);
-  const quotedScript = quoteSchtasksArg(params.scriptPath);
+  const quotedLaunchPath = quoteSchtasksArg(params.taskLaunchPath);
 
-  if (await updateExistingScheduledTask({ ...params, taskName, quotedScript })) {
+  if (await updateExistingScheduledTask({ ...params, taskName, quotedLaunchPath })) {
     return;
   }
 
@@ -856,11 +896,12 @@ async function activateScheduledTask(params: {
     "/TN",
     taskName,
     "/TR",
-    quotedScript,
+    quotedLaunchPath,
   ];
   const taskUser = resolveTaskUser(params.env);
+  const taskUserArgs = taskUser ? ["/RU", taskUser, "/NP", "/IT"] : [];
   let create = await execSchtasks(
-    taskUser ? [...baseArgs, "/RU", taskUser, "/NP", "/IT"] : baseArgs,
+    taskUserArgs.length > 0 ? [...baseArgs, ...taskUserArgs] : baseArgs,
   );
   if (create.code !== 0 && taskUser) {
     create = await execSchtasks(baseArgs);
@@ -870,16 +911,15 @@ async function activateScheduledTask(params: {
     if (shouldFallbackToStartupEntry({ code: create.code, detail })) {
       const startupEntryPath = resolveStartupEntryPath(params.env);
       await fs.mkdir(path.dirname(startupEntryPath), { recursive: true });
-      for (const legacyPath of resolveStartupEntryPaths(params.env)) {
-        if (legacyPath === startupEntryPath) {
-          continue;
-        }
-        await fs.unlink(legacyPath).catch(() => {});
-      }
-      const launcher = buildStartupLauncherScript({
-        description: taskDescription,
-        scriptPath: params.scriptPath,
-      });
+      const launcher = shouldUseHiddenWindowsTaskLauncher(params.env)
+        ? buildHiddenLauncherScript({
+            description: taskDescription,
+            scriptPath: params.scriptPath,
+          })
+        : buildStartupLauncherScript({
+            description: taskDescription,
+            scriptPath: params.scriptPath,
+          });
       await fs.writeFile(startupEntryPath, launcher, "utf8");
       await launchFallbackTaskScript(params.env);
       writeFormattedLines(
@@ -919,6 +959,7 @@ export async function installScheduledTask(
     env: args.env,
     stdout: args.stdout,
     scriptPath: staged.scriptPath,
+    taskLaunchPath: staged.taskLaunchPath,
     description: staged.taskDescription,
   });
   return { scriptPath: staged.scriptPath };
@@ -939,12 +980,17 @@ export async function uninstallScheduledTask({
     try {
       await fs.unlink(startupEntryPath);
       stdout.write(`${formatLine("Removed Windows login item", startupEntryPath)}\n`);
-    } catch {
-      // continue cleanup
-    }
+    } catch {}
   }
 
   const scriptPath = resolveTaskScriptPath(env);
+  const launcherPath = resolveTaskLauncherScriptPath(env, scriptPath);
+  if (launcherPath !== scriptPath) {
+    try {
+      await fs.unlink(launcherPath);
+      stdout.write(`${formatLine("Removed task launcher", launcherPath)}\n`);
+    } catch {}
+  }
   try {
     await fs.unlink(scriptPath);
     stdout.write(`${formatLine("Removed task script", scriptPath)}\n`);
