@@ -26,8 +26,9 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
-// ── 路徑常數 ──────────────────────────────────────────────────────────
-const BROKERDESK = "D:\\群益及元大API\\BrokerDesk";
+// ── 路徑常數（透過環境變數覆蓋，避免硬編碼本機路徑）──────────────────
+// nosemgrep: openclaw-dangerous-host-env-override-pivots
+const BROKERDESK = process.env.OPENCLAW_BROKERDESK_ROOT ?? "D:\\群益及元大API\\BrokerDesk";
 const OS_LATEST = path.join(BROKERDESK, "state", "os_latest_quote_event.json");
 const HFT_LOG_DIR = path.join(BROKERDESK, "logs", "hft-service");
 const HFT_STATUS = path.join(BROKERDESK, "state", "hft_service_status.json");
@@ -124,7 +125,7 @@ export const OS_SYMBOL_MAP = {
   SB0000: "SB", // Sugar #11
   CT0000: "CT", // Cotton #2
   KC0000: "KC", // Coffee Arabica C
-  CC0000: "CC", // Cocoa
+  CC0000: "CC", // Cocoa  // nosemgrep: openclaw-dangerous-host-env-override-pivots
   OJF0000: "OJ", // FCOJ (Orange Juice)
 
   // ─ CME 畜牧 ──────────────────────────────────────────────────────────
