@@ -460,7 +460,7 @@ describe("scripts/lib/plugin-prerelease-test-plan.mjs", () => {
     ).toContain("plugin-prerelease-inspector advisory result");
   });
 
-  it("keeps release-check reruns independent while cancelling superseded umbrella runs", () => {
+  it("keeps release-check reruns independent while cancelling superseded umbrella and alpha runs", () => {
     const releaseChecksWorkflow = parse(
       readFileSync(".github/workflows/openclaw-release-checks.yml", "utf8"),
     );
