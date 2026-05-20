@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import {
   CORE_HEALTH_CHECKS,
@@ -14,6 +14,13 @@ import {
   listHealthChecks,
   registerHealthCheck,
 } from "./health-check-registry.js";
+import { normalizeHealthCheckDetectionOutput } from "./health-checks.js";
+
+const detectShellCompletionHealth = vi.hoisted(() => vi.fn(async () => []));
+
+vi.mock("../commands/doctor-completion.js", () => ({
+  detectShellCompletionHealth,
+}));
 
 describe("registerCoreHealthChecks", () => {
   let tmp: string | undefined;
@@ -116,12 +123,16 @@ metadata: '{"openclaw":{"requires":{"bins":["openclaw-test-missing-skill-bin"]}}
 
     expect(check?.repair).toBeTypeOf("function");
 
-    const findings = await check?.detect({
-      mode: "lint",
-      runtime: { log() {}, error() {}, exit() {} },
-      cfg,
-      cwd: tmp,
-    });
+    const findings = check
+      ? normalizeHealthCheckDetectionOutput(
+          await check.detect({
+            mode: "lint",
+            runtime: { log() {}, error() {}, exit() {} },
+            cfg,
+            cwd: tmp,
+          }),
+        ).findings
+      : undefined;
     expect(findings).toContainEqual(
       expect.objectContaining({
         checkId: "core/doctor/skills-readiness",
@@ -129,28 +140,34 @@ metadata: '{"openclaw":{"requires":{"bins":["openclaw-test-missing-skill-bin"]}}
         path: "skills.entries.missing-tool.enabled",
       }),
     );
-    await expect(
-      check?.detect(
-        {
-          mode: "fix",
-          runtime: { log() {}, error() {}, exit() {} },
-          cfg,
-          cwd: tmp,
-        },
-        { paths: ["skills.entries.other-tool.enabled"] },
-      ),
-    ).resolves.toEqual([]);
-    await expect(
-      check?.detect(
-        {
-          mode: "fix",
-          runtime: { log() {}, error() {}, exit() {} },
-          cfg,
-          cwd: tmp,
-        },
-        { paths: ["skills.entries.missing-tool.enabled"] },
-      ),
-    ).resolves.toContainEqual(
+    const otherToolFindings = check
+      ? normalizeHealthCheckDetectionOutput(
+          await check.detect(
+            {
+              mode: "fix",
+              runtime: { log() {}, error() {}, exit() {} },
+              cfg,
+              cwd: tmp,
+            },
+            { paths: ["skills.entries.other-tool.enabled"] },
+          ),
+        ).findings
+      : undefined;
+    expect(otherToolFindings).toEqual([]);
+    const scopedFindings = check
+      ? normalizeHealthCheckDetectionOutput(
+          await check.detect(
+            {
+              mode: "fix",
+              runtime: { log() {}, error() {}, exit() {} },
+              cfg,
+              cwd: tmp,
+            },
+            { paths: ["skills.entries.missing-tool.enabled"] },
+          ),
+        ).findings
+      : undefined;
+    expect(scopedFindings).toContainEqual(
       expect.objectContaining({
         path: "skills.entries.missing-tool.enabled",
       }),
@@ -179,18 +196,22 @@ metadata: '{"openclaw":{"requires":{"bins":["openclaw-test-missing-skill-bin"]}}
   it("converts security doctor warnings into health findings", async () => {
     const check = CORE_HEALTH_CHECKS.find((entry) => entry.id === "core/doctor/security");
 
-    const findings = await check?.detect({
-      mode: "lint",
-      runtime: { log() {}, error() {}, exit() {} },
-      cfg: {
-        gateway: {
-          bind: "lan",
-          auth: {
-            mode: "none",
-          },
-        },
-      },
-    });
+    const findings = check
+      ? normalizeHealthCheckDetectionOutput(
+          await check.detect({
+            mode: "lint",
+            runtime: { log() {}, error() {}, exit() {} },
+            cfg: {
+              gateway: {
+                bind: "lan",
+                auth: {
+                  mode: "none",
+                },
+              },
+            },
+          }),
+        ).findings
+      : undefined;
 
     expect(findings).toContainEqual(
       expect.objectContaining({
@@ -201,38 +222,102 @@ metadata: '{"openclaw":{"requires":{"bins":["openclaw-test-missing-skill-bin"]}}
     );
   });
 
-  it("converts workspace suggestions into info findings", async () => {
+  it("converts workspace suggestions into detect notes", async () => {
     tmp = await fs.mkdtemp(join(tmpdir(), "openclaw-health-workspace-"));
     const check = CORE_HEALTH_CHECKS.find(
       (entry) => entry.id === "core/doctor/workspace-suggestions",
     );
 
-    const findings = await check?.detect({
+    const detection = check
+      ? normalizeHealthCheckDetectionOutput(
+          await check.detect({
+            mode: "lint",
+            runtime: { log() {}, error() {}, exit() {} },
+            cfg: {
+              agents: {
+                defaults: {
+                  workspace: tmp,
+                },
+              },
+            },
+            cwd: tmp,
+          }),
+        )
+      : undefined;
+
+    expect(detection?.findings).toEqual([]);
+    expect(detection?.notes).toContainEqual(
+      expect.objectContaining({
+        title: "Workspace",
+        message: expect.stringContaining(
+          "Tip: back up the workspace in a private git repo (GitHub or GitLab).",
+        ),
+      }),
+    );
+    expect(detection?.notes).toContainEqual(
+      expect.objectContaining({
+        title: "Workspace",
+        message: expect.stringContaining("Memory system not found in workspace."),
+      }),
+    );
+  });
+
+  it("keeps optional shell completion installs out of doctor lint", async () => {
+    const check = CORE_HEALTH_CHECKS.find((entry) => entry.id === "core/doctor/shell-completion");
+
+    await check?.detect({
       mode: "lint",
       runtime: { log() {}, error() {}, exit() {} },
-      cfg: {
-        agents: {
-          defaults: {
-            workspace: tmp,
-          },
-        },
-      },
-      cwd: tmp,
+      cfg: {},
     });
 
-    expect(findings).toContainEqual(
-      expect.objectContaining({
-        checkId: "core/doctor/workspace-suggestions",
-        severity: "info",
-        message: "Tip: back up the workspace in a private git repo (GitHub or GitLab).",
-      }),
-    );
-    expect(findings).toContainEqual(
-      expect.objectContaining({
-        checkId: "core/doctor/workspace-suggestions",
-        severity: "info",
-        message: "Memory system not found in workspace.",
-      }),
-    );
+    expect(detectShellCompletionHealth).toHaveBeenCalledWith({ nonInteractive: true });
+  });
+
+  it("previews converted side-effect repairs as effects without fake diffs", async () => {
+    const runtime = { log() {}, error() {}, exit() {} };
+    const cases = [
+      {
+        id: "core/doctor/shell-completion",
+        expectedAction: "would-repair-shell-completion",
+      },
+      {
+        id: "core/doctor/startup-channel-maintenance",
+        expectedAction: "would-run-channel-startup-maintenance",
+      },
+      {
+        id: "core/doctor/systemd-linger",
+        expectedAction: "would-enable-systemd-linger",
+      },
+    ];
+
+    for (const entry of cases) {
+      const check = CORE_HEALTH_CHECKS.find((candidate) => candidate.id === entry.id);
+      const result = await check?.repair?.(
+        {
+          mode: "fix",
+          runtime,
+          cfg: {},
+          dryRun: true,
+          diff: true,
+        },
+        [
+          {
+            checkId: entry.id,
+            severity: "warning",
+            message: "needs repair",
+          },
+        ],
+      );
+
+      expect(result?.changes).toHaveLength(1);
+      expect(result?.effects).toContainEqual(
+        expect.objectContaining({
+          action: entry.expectedAction,
+          dryRunSafe: false,
+        }),
+      );
+      expect(result?.diffs ?? []).toEqual([]);
+    }
   });
 });

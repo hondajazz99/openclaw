@@ -202,6 +202,7 @@ describe("maybeRepairGatewayDaemon", () => {
       confirmAggressiveAutoFix: vi.fn(),
       confirmRuntimeRepair: vi.fn(async ({ message }: { message: string }) => confirmImpl(message)),
       select: vi.fn(),
+      note: vi.fn(),
       shouldRepair: false,
       shouldForce: false,
       repairMode: {

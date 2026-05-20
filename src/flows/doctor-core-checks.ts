@@ -16,10 +16,14 @@ import { resolveSecretInputRef } from "../config/types.secrets.js";
 import { hasAmbiguousGatewayAuthModeConfig } from "../gateway/auth-mode-policy.js";
 import { resolveGatewayAuth } from "../gateway/auth.js";
 import { registerHealthCheck } from "./health-check-registry.js";
-import type { HealthCheck, HealthFinding } from "./health-checks.js";
+import type { HealthCheck, HealthFinding, HealthPresentationNote } from "./health-checks.js";
 
 const BROWSER_CLAWD_PROFILE_RESIDUE_CHECK_ID = "core/doctor/browser-clawd-profile-residue";
 const FINAL_CONFIG_VALIDATION_CHECK_ID = "core/doctor/final-config-validation";
+
+type MaybePresentationNotes = {
+  readonly notes?: readonly HealthPresentationNote[];
+};
 
 export function configValidationIssuesToHealthFindings(
   issues: readonly ConfigValidationIssue[],
@@ -323,16 +327,19 @@ function inferCapturedNoteSeverity(text: string): HealthFinding["severity"] {
 
 function createNoteCollector(checkId: string): {
   readonly findings: readonly HealthFinding[];
-  readonly noteFn: (message: unknown) => void;
+  readonly notes: readonly HealthPresentationNote[];
+  readonly noteFn: (message: unknown, title?: string) => void;
 } {
   const findings: HealthFinding[] = [];
-  const noteFn = (message: unknown): void => {
+  const notes: HealthPresentationNote[] = [];
+  const noteFn = (message: unknown, title?: string): void => {
     const text = noteMessageToText(message);
     if (!text.trim()) {
       return;
     }
     const severity = inferCapturedNoteSeverity(text);
     if (severity === "info") {
+      notes.push({ message: text, ...(title ? { title } : {}) });
       return;
     }
     findings.push(
@@ -345,6 +352,7 @@ function createNoteCollector(checkId: string): {
   };
   return {
     findings,
+    notes,
     noteFn,
   };
 }
@@ -381,7 +389,7 @@ const claudeCliCheck: HealthCheck = {
       noteFn: collector.noteFn,
       ...(ctx.cwd ? { workspaceDir: ctx.cwd } : {}),
     });
-    return collector.findings;
+    return { findings: collector.findings, notes: collector.notes };
   },
 };
 
@@ -482,7 +490,7 @@ const browserCheck: HealthCheck = {
     const { noteChromeMcpBrowserReadiness } = await import("../commands/doctor-browser.js");
     const collector = createNoteCollector("core/doctor/browser");
     await noteChromeMcpBrowserReadiness(ctx.cfg, { noteFn: collector.noteFn });
-    return collector.findings;
+    return { findings: collector.findings, notes: collector.notes };
   },
 };
 
@@ -677,35 +685,185 @@ const finalConfigValidationCheck: HealthCheck = {
 const workspaceSuggestionsCheck: HealthCheck = {
   id: "core/doctor/workspace-suggestions",
   kind: "core",
-  description:
-    "Workspace backup and memory-system suggestions are captured as structured findings.",
+  description: "Workspace backup and memory-system suggestions are captured as doctor notes.",
   source: "doctor",
   async detect(ctx) {
     const { collectWorkspaceBackupTip } = await import("../commands/doctor-state-integrity.js");
     const { MEMORY_SYSTEM_PROMPT, shouldSuggestMemorySystem } =
       await import("../commands/doctor-workspace.js");
     const workspaceDir = resolveAgentWorkspaceDir(ctx.cfg, resolveDefaultAgentId(ctx.cfg));
-    const findings: HealthFinding[] = [];
+    const notes: HealthPresentationNote[] = [];
     const backupTip = collectWorkspaceBackupTip(workspaceDir);
     if (backupTip) {
-      findings.push(
-        noteTextToFinding({
-          checkId: "core/doctor/workspace-suggestions",
-          severity: "info",
-          text: backupTip,
-        }),
-      );
+      notes.push({ message: backupTip, title: "Workspace" });
     }
     if (await shouldSuggestMemorySystem(workspaceDir)) {
-      findings.push(
-        noteTextToFinding({
-          checkId: "core/doctor/workspace-suggestions",
-          severity: "info",
-          text: MEMORY_SYSTEM_PROMPT,
-        }),
-      );
+      notes.push({ message: MEMORY_SYSTEM_PROMPT, title: "Workspace" });
     }
-    return findings;
+    return { findings: [], notes };
+  },
+};
+
+const shellCompletionCheck: HealthCheck = {
+  id: "core/doctor/shell-completion",
+  kind: "core",
+  description: "Shell completion status is detected and repairable through cached completion.",
+  source: "doctor",
+  async detect(ctx) {
+    const { detectShellCompletionHealth } = await import("../commands/doctor-completion.js");
+    const options =
+      ctx.mode === "lint" ? { ...ctx.doctor?.options, nonInteractive: true } : ctx.doctor?.options;
+    return detectShellCompletionHealth(options);
+  },
+  async repair(ctx) {
+    if (ctx.dryRun === true) {
+      return {
+        changes: ["Would repair shell completion setup."],
+        effects: [
+          {
+            kind: "file",
+            action: "would-repair-shell-completion",
+            target: "shell completion profile/cache",
+            dryRunSafe: false,
+          },
+        ],
+      };
+    }
+    const { repairShellCompletionHealth } = await import("../commands/doctor-completion.js");
+    const result = await repairShellCompletionHealth({
+      options: ctx.doctor?.options,
+      deps: {
+        confirm: ctx.doctor?.confirm,
+      },
+    });
+    return {
+      status: result.status,
+      changes: result.changes,
+      warnings: result.warnings,
+      notes: (result as MaybePresentationNotes).notes,
+    };
+  },
+};
+
+const startupChannelMaintenanceCheck: HealthCheck = {
+  id: "core/doctor/startup-channel-maintenance",
+  kind: "core",
+  description: "Channel plugin startup maintenance runs through structured doctor repair.",
+  source: "doctor",
+  async detect(ctx, scope) {
+    if (ctx.mode !== "fix" || scope?.findings !== undefined) {
+      return [];
+    }
+    return [
+      {
+        checkId: "core/doctor/startup-channel-maintenance",
+        severity: "info",
+        message: "Channel plugin startup maintenance should run during doctor repair.",
+      },
+    ];
+  },
+  async repair(ctx) {
+    if (ctx.dryRun === true) {
+      return {
+        changes: ["Would run channel plugin startup maintenance."],
+        effects: [
+          {
+            kind: "other",
+            action: "would-run-channel-startup-maintenance",
+            target: "channel plugin startup maintenance",
+            dryRunSafe: false,
+          },
+        ],
+      };
+    }
+    const { maybeRunDoctorStartupChannelMaintenance } =
+      await import("./doctor-startup-channel-maintenance.js");
+    await maybeRunDoctorStartupChannelMaintenance({
+      cfg: ctx.cfg,
+      env: ctx.env,
+      runtime: ctx.runtime,
+      shouldRepair: true,
+    });
+    return { changes: [] };
+  },
+};
+
+const systemdLingerCheck: HealthCheck = {
+  id: "core/doctor/systemd-linger",
+  kind: "core",
+  description: "systemd user linger status is detected and repairable for local Gateway.",
+  source: "doctor",
+  async detect(ctx) {
+    if (
+      ctx.doctor?.options?.nonInteractive === true ||
+      process.platform !== "linux" ||
+      resolveDoctorMode(ctx.cfg) !== "local"
+    ) {
+      return [];
+    }
+    const { resolveGatewayService } = await import("../daemon/service.js");
+    const service = resolveGatewayService();
+    let loaded = false;
+    try {
+      loaded = await service.isLoaded({ env: ctx.env ?? process.env });
+    } catch {
+      loaded = false;
+    }
+    if (!loaded) {
+      return [];
+    }
+    const { SYSTEMD_GATEWAY_LINGER_REASON, detectSystemdUserLingerFindings } =
+      await import("../commands/systemd-linger.js");
+    const findings = await detectSystemdUserLingerFindings({
+      env: ctx.env,
+      reason: SYSTEMD_GATEWAY_LINGER_REASON,
+    });
+    return findings.map(
+      (finding): HealthFinding => ({
+        checkId: "core/doctor/systemd-linger",
+        severity: "warning",
+        message: finding.message,
+        source: "systemd",
+        fixHint: finding.fixHint,
+      }),
+    );
+  },
+  async repair(ctx, findings) {
+    if (ctx.dryRun === true) {
+      return {
+        changes: ["Would enable systemd lingering if it is disabled for the Gateway user."],
+        effects: [
+          {
+            kind: "service",
+            action: "would-enable-systemd-linger",
+            target: "systemd user linger",
+            dryRunSafe: false,
+          },
+        ],
+      };
+    }
+    const { SYSTEMD_GATEWAY_LINGER_REASON, repairSystemdUserLingerFinding } =
+      await import("../commands/systemd-linger.js");
+    const [finding] = findings;
+    if (finding) {
+      await ctx.doctor?.repairNote?.({
+        title: "Systemd",
+        message: `${finding.message}\nWe can enable lingering now (may require sudo; writes /var/lib/systemd/linger).`,
+      });
+    }
+    const result = await repairSystemdUserLingerFinding({
+      runtime: ctx.runtime,
+      env: ctx.env,
+      confirm: ctx.doctor?.confirm,
+      reason: SYSTEMD_GATEWAY_LINGER_REASON,
+      requireConfirm: true,
+    });
+    return {
+      status: result.status,
+      changes: result.changes,
+      warnings: result.warnings,
+      notes: (result as MaybePresentationNotes).notes,
+    };
   },
 };
 
@@ -715,11 +873,14 @@ const convertedWorkflowChecks: readonly HealthCheck[] = [
   legacyStateCheck,
   legacyWhatsAppCrontabCheck,
   gatewayPlatformNotesCheck,
+  startupChannelMaintenanceCheck,
   securityCheck,
   browserCheck,
   openAIOAuthTlsCheck,
   hooksModelCheck,
+  systemdLingerCheck,
   bootstrapSizeCheck,
+  shellCompletionCheck,
   workspaceSuggestionsCheck,
 ];
 
