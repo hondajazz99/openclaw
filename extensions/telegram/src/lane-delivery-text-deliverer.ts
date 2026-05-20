@@ -312,7 +312,10 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams) {
         if (chunk.trim().length === 0) {
           continue;
         }
-        await params.sendPayload(followUpPayload(payload, chunk));
+        const delivered = await params.sendPayload(followUpPayload(payload, chunk));
+        if (!delivered) {
+          throw new Error("Telegram follow-up chunk was not delivered");
+        }
       }
       lane.finalized = true;
       params.markDelivered();
@@ -348,7 +351,6 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams) {
       return undefined;
     }
 
-    params.markDelivered();
     let buttonsAttached = false;
     if (buttons) {
       try {
@@ -365,11 +367,16 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams) {
         if (chunk.trim().length === 0) {
           continue;
         }
-        await params.sendPayload(followUpPayload(payload, chunk));
+        const delivered = await params.sendPayload(followUpPayload(payload, chunk));
+        if (!delivered) {
+          throw new Error("Telegram follow-up chunk was not delivered");
+        }
       }
+      params.markDelivered();
       return result("preview-finalized", { content: text, messageId, buttonsAttached });
     }
 
+    params.markDelivered();
     return result("preview-updated");
   };
 
